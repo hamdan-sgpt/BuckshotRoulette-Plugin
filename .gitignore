@@ -1,0 +1,25 @@
+# Maven/Build directories
+/target/
+
+# Local Tools and Repositories
+/.tools/
+/.m2/
+
+# IDE configurations
+/.vscode/
+/.claude/
+/.idea/
+/*.iml
+
+# Backup output directory
+/backups/
+
+# Executables/Zips generated in root
+/*.jar
+/*.zip
+
+# Temp logs and media
+/*.log
+/error_text
+/test_video/
+

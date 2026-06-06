@@ -1,0 +1,75 @@
+# BuckshotRoulette Configuration
+
+# ResourcePack URL (optional - host your resourcepack somewhere and put the URL here)
+resourcepack:
+  url: ""
+  hash: ""
+  forced: false
+
+# Game Settings
+game:
+  # Maximum players per game (default: 10)
+  max-players: 10
+
+  # Minimum players to start (default: 2)
+  min-players: 2
+
+  # Turn time limit in seconds (default: 30)
+  turn-time-limit: 30
+
+  # Starting HP for each player (default: 3)
+  starting-hp: 3
+
+  # Bullet count range (4-8 by default)
+  min-bullets: 4
+  max-bullets: 8
+
+  # Auto proceed always allow (bypass confirmations)
+  auto-proceed-always-allow: true
+
+  # Show bullets in chat/bossbar
+  show-bullet-count: true
+
+# Arena Settings
+arena:
+  # Auto-generate arena (default: true)
+  auto-generate: true
+
+  # Arena height from sky (default: 150)
+  base-height: 150
+
+  # Arena radius (default: 15)
+  radius: 15
+
+  # Cleanup arena after game (default: true)
+  cleanup-after-game: true
+
+  # Cleanup delay in seconds (default: 30)
+  cleanup-delay: 30
+
+# UI Settings
+ui:
+  # Show bossbar (default: true)
+  show-bossbar: true
+
+  # Show actionbar (default: true)
+  show-actionbar: true
+
+  # Bossbar update interval (ticks, default: 20 = 1 second)
+  bossbar-update-interval: 20
+
+  # Enable title notifications (default: true)
+  title-notifications: true
+
+  # Enable sound effects (default: true)
+  sound-effects: true
+
+# Messages (color codes supported with &)
+messages:
+  prefix: "&6[&eBuckshot&6] "
+  game-start: "&aGame dimulai! Peluru: &c{live} Live &f| &a{blank} Blank"
+  your-turn: "&e&lGILIRAN KAMU!"
+  bullet-live: "&c💥 PELURU LIVE!"
+  bullet-blank: "&a✅ PELURU BLANK!"
+  winner: "&6🏆 PEMENANG: {player}"
+  game-over: "&4💀 GAME OVER!"

@@ -1,0 +1,21 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "minecraft:item/daylight_detector"
+  },
+  "display": {
+    "thirdperson_righthand": {
+      "rotation": [ -80, 0, 0 ],
+      "translation": [ 0, 4, 2 ],
+      "scale": [ 1.5, 1.5, 1.5 ]
+    },
+    "firstperson_righthand": {
+      "rotation": [ 0, -45, 0 ],
+      "translation": [ 0, 4, 0 ],
+      "scale": [ 1.5, 1.5, 1.5 ]
+    }
+  },
+  "description": {
+    "text": "§d§l🔄 INVERTER\n§7Toggle the current bullet live/blank status"
+  }
+}

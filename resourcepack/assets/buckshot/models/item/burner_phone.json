@@ -1,0 +1,21 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "minecraft:item/blaze_rod"
+  },
+  "display": {
+    "thirdperson_righthand": {
+      "rotation": [ -80, 0, 0 ],
+      "translation": [ 0, 4, 2 ],
+      "scale": [ 1.5, 1.5, 1.5 ]
+    },
+    "firstperson_righthand": {
+      "rotation": [ 0, -45, 0 ],
+      "translation": [ 0, 4, 0 ],
+      "scale": [ 1.5, 1.5, 1.5 ]
+    }
+  },
+  "description": {
+    "text": "§b§l📱 HP TERSEMBUNYI\n§7Reveal a random bullet type and position"
+  }
+}

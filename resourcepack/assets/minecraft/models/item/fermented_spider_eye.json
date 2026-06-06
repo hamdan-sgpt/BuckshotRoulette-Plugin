@@ -1,0 +1,9 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "minecraft:item/fermented_spider_eye"
+  },
+  "overrides": [
+    { "predicate": { "custom_model_data": 10010 }, "model": "buckshot:item/expired_medicine" }
+  ]
+}

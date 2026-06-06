@@ -1,0 +1,9 @@
+{
+  "parent": "minecraft:item/crossbow",
+  "textures": {
+    "layer0": "minecraft:item/crossbow_standby"
+  },
+  "description": {
+    "text": "§c§l🔫 SHOTGUN\n§7The main weapon"
+  }
+}

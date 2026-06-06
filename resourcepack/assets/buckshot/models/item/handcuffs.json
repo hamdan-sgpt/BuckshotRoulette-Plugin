@@ -1,0 +1,31 @@
+{
+  "parent": "minecraft:item/generated",
+  "textures": {
+    "layer0": "minecraft:item/iron_ingot"
+  },
+  "display": {
+    "ground": {
+      "rotation": [ 0, 0, 0 ],
+      "translation": [ 0, 3, 0 ],
+      "scale": [ 1.5, 1.5, 1.5 ]
+    },
+    "fixed": {
+      "rotation": [ 0, 180, 0 ],
+      "translation": [ 0, 0, 0 ],
+      "scale": [ 2, 2, 2 ]
+    },
+    "thirdperson_righthand": {
+      "rotation": [ -80, 0, 0 ],
+      "translation": [ 0, 4, 2 ],
+      "scale": [ 1.5, 1.5, 1.5 ]
+    },
+    "firstperson_righthand": {
+      "rotation": [ 0, -45, 0 ],
+      "translation": [ 0, 4, 0 ],
+      "scale": [ 1.5, 1.5, 1.5 ]
+    }
+  },
+  "description": {
+    "text": "§e§l🔗 BORGOL\n§7Skip target's next turn"
+  }
+}

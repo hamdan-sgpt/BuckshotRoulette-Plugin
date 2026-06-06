@@ -1,0 +1,32 @@
+name: BuckshotRoulette
+version: 1.0.0
+main: com.buckshot.BuckshotRoulette
+api-version: '1.21'
+author: Developer
+description: Buckshot Roulette - 10 Player Free-For-All Plugin for Minecraft 1.21.11
+
+commands:
+  buckshot:
+    description: Main Buckshot Roulette command
+    usage: /buckshot <help|play|party|leave|status|info>
+  br:
+    description: Shortcut for Buckshot Roulette
+    usage: /br <help|play|party|leave|status|info>
+
+permissions:
+  buckshot.*:
+    description: All Buckshot Roulette permissions
+    default: op
+    children:
+      buckshot.play: true
+      buckshot.party: true
+      buckshot.admin: true
+  buckshot.play:
+    description: Can join and play the game
+    default: true
+  buckshot.party:
+    description: Can create and manage parties
+    default: true
+  buckshot.admin:
+    description: Admin commands
+    default: op

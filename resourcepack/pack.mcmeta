@@ -1,0 +1,10 @@
+{
+  "pack": {
+    "pack_format": 34,
+    "supported_formats": {
+      "min_inclusive": 34,
+      "max_inclusive": 46
+    },
+    "description": "§6§lBuckshot Roulette§r §7Custom items for 1.21+"
+  }
+}
