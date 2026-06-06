@@ -65,4 +65,33 @@ public class BuckshotPlayer {
     public boolean isDead() {
         return hp <= 0;
     }
+
+    private int knownBulletIndex = -1;
+    private Boolean knownBulletValue = null;
+
+    public int getKnownBulletIndex() { return knownBulletIndex; }
+    public void setKnownBulletIndex(int index) { this.knownBulletIndex = index; }
+    public Boolean getKnownBulletValue() { return knownBulletValue; }
+    public void setKnownBulletValue(Boolean value) { this.knownBulletValue = value; }
+
+    public void decrementKnownBulletIndex() {
+        if (knownBulletIndex > 0) {
+            knownBulletIndex--;
+            if (knownBulletIndex == 0) {
+                knownNextBullet = knownBulletValue;
+                knownBulletIndex = -1;
+                knownBulletValue = null;
+            }
+        } else if (knownBulletIndex == 0) {
+            knownBulletIndex = -1;
+            knownBulletValue = null;
+            knownNextBullet = null;
+        }
+    }
+
+    public void clearKnownBullet() {
+        knownBulletIndex = -1;
+        knownBulletValue = null;
+        knownNextBullet = null;
+    }
 }

@@ -244,7 +244,7 @@ public class ItemBuilder {
             .name("§5§l💊 Obat Kadaluarsa")
             .lore(
                 "§7━━━━━━━━━━━━━━━━━━━━━",
-                "§a50%: +1 HP",
+                "§a50%: +2 HP",
                 "§c50%: -1 HP",
                 "§7━━━━━━━━━━━━━━━━━━━━━",
                 "§8Dua sisi mata uang..."

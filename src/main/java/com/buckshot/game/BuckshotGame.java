@@ -29,6 +29,7 @@ public class BuckshotGame {
     private int currentRound;
     private int maxRounds;
     private boolean isDoubleOrNothing;
+    private int subRound; // tracks reloads within a round
 
     // Item configs - Custom Model Data
     public static final int SHOTGUN_MODEL_DATA = 10001;
@@ -64,8 +65,9 @@ public class BuckshotGame {
         this.gameActive = true;
         this.centerItems = new ArrayList<>();
         this.currentRound = 1;
-        this.maxRounds = 1; // Single round for now
+        this.maxRounds = 3; // 3 rounds like the original game
         this.isDoubleOrNothing = false;
+        this.subRound = 0;
 
         for (Player p : players) {
             originalLocations.put(p.getUniqueId(), p.getLocation().clone());
@@ -73,6 +75,8 @@ public class BuckshotGame {
             originalHealth.put(p.getUniqueId(), (int) p.getHealth());
             originalGameModes.put(p.getUniqueId(), p.getGameMode());
             BuckshotPlayer bp = new BuckshotPlayer(p.getUniqueId(), p.getName(), players.indexOf(p));
+            bp.setHp(2); // Round 1: 2 HP (authentic)
+            bp.setMaxHp(2);
             this.players.add(bp);
 
             // CRITICAL FIX: Don't clear inventory or sync health here!
@@ -96,13 +100,22 @@ public class BuckshotGame {
         if (maxHealthAttr != null) {
             maxHealthAttr.setBaseValue(bp.getMaxHp() * 2);
         }
-        player.setHealth(Math.max(0.0, Math.min(bp.getHp() * 2, bp.getMaxHp() * 2)));
+        // Avoid setting health to 0 to prevent vanilla death screen and spectator teleport bugs
+        double health = bp.getHp() * 2;
+        if (bp.isDead()) {
+            player.setHealth(1.0);
+        } else {
+            player.setHealth(Math.max(1.0, Math.min(health, bp.getMaxHp() * 2)));
+        }
     }
 
     public void addBot(String name) {
         UUID botUuid = UUID.randomUUID();
         int seatIndex = this.players.size();
         BuckshotPlayer bot = new BuckshotPlayer(botUuid, name, seatIndex, true);
+        // Set round 1 HP (same as human players)
+        bot.setHp(2);
+        bot.setMaxHp(2);
         this.players.add(bot);
     }
 
@@ -127,10 +140,24 @@ public class BuckshotGame {
     }
 
     private void distributeItemsToPlayers() {
-        Random rand = new Random();
+        // Authentic Buckshot Roulette: Items per round
+        // Round 1: 0 items, Round 2: 2 items, Round 3: 4 items
+        int itemsPerPlayer;
+        switch (currentRound) {
+            case 1: itemsPerPlayer = 0; break;
+            case 2: itemsPerPlayer = 2; break;
+            case 3: itemsPerPlayer = 4; break;
+            default: itemsPerPlayer = 4; break;
+        }
+
+        if (itemsPerPlayer == 0) return; // Round 1: no items
+
         for (BuckshotPlayer bp : getAlivePlayers()) {
-            int itemsToGive = 2 + rand.nextInt(3); // 2-4 items
-            for (int i = 0; i < itemsToGive; i++) {
+            // Check how many item slots are available (max 8 total: slots 0-3 and 5-8)
+            int currentItemCount = countPlayerItems(bp);
+            int canGive = Math.min(itemsPerPlayer, 8 - currentItemCount);
+
+            for (int i = 0; i < canGive; i++) {
                 ItemType itemType = getRandomItemType();
                 if (bp.isBot()) {
                     if (bp.getBotItems().size() < 8) {
@@ -144,6 +171,23 @@ public class BuckshotGame {
                 }
             }
         }
+    }
+
+    private int countPlayerItems(BuckshotPlayer bp) {
+        if (bp.isBot()) {
+            return bp.getBotItems().size();
+        }
+        Player p = Bukkit.getPlayer(bp.getUuid());
+        if (p == null) return 0;
+        int count = 0;
+        for (int slot = 0; slot < 9; slot++) {
+            if (slot == 4) continue; // Shotgun slot
+            ItemStack item = p.getInventory().getItem(slot);
+            if (item != null && item.getType() != Material.AIR && item.hasItemMeta() && item.getItemMeta().hasCustomModelData()) {
+                count++;
+            }
+        }
+        return count;
     }
 
     private ItemType getRandomItemType() {
@@ -313,9 +357,20 @@ public class BuckshotGame {
 
     private void initializeBullets() {
         bullets = new LinkedList<>();
-        // Authentic Buckshot Roulette: 4-8 bullets, 1-4 live
-        int bulletCount = 4 + new Random().nextInt(5); // 4-8 bullets
-        int liveCount = 1 + new Random().nextInt(Math.min(bulletCount - 1, 4)); // 1 to min(4, bulletCount-1) live
+        for (BuckshotPlayer p : players) {
+            p.clearKnownBullet();
+        }
+        // Authentic Buckshot Roulette: bullet count scales per round
+        int bulletCount;
+        switch (currentRound) {
+            case 1: bulletCount = 2 + new Random().nextInt(3); break; // 2-4 bullets
+            case 2: bulletCount = 4 + new Random().nextInt(3); break; // 4-6 bullets
+            case 3: bulletCount = 4 + new Random().nextInt(5); break; // 4-8 bullets
+            default: bulletCount = 4 + new Random().nextInt(5); break;
+        }
+        // At least 1 live, at least 1 blank
+        int liveCount = 1 + new Random().nextInt(Math.max(1, bulletCount - 1));
+        if (liveCount >= bulletCount) liveCount = bulletCount - 1;
 
         List<Boolean> bulletList = new ArrayList<>();
         for (int i = 0; i < bulletCount; i++) {
@@ -326,6 +381,7 @@ public class BuckshotGame {
 
         // Sound effect for loading
         for (BuckshotPlayer bp : players) {
+            if (bp.isDead()) continue;
             Player p = Bukkit.getPlayer(bp.getUuid());
             if (p != null) {
                 if (!originalLocations.containsKey(p.getUniqueId())) continue;
@@ -388,11 +444,8 @@ public class BuckshotGame {
                         ItemStack shotgun = createShotgunItem();
                         p.getInventory().setItem(4, shotgun);
 
-                        // Sync health to arena mode (2 HP per heart)
-                        org.bukkit.attribute.AttributeInstance maxHealthAttr = p.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
-                        if (maxHealthAttr != null) {
-                            maxHealthAttr.setBaseValue(bp.getMaxHp() * 2);
-                        }
+                        // Sync health to arena mode
+                        syncPlayerHealth(bp);
                     }
                 }
             }
@@ -424,6 +477,11 @@ public class BuckshotGame {
         Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
             broadcastToPlayers("§8[§cDealer§8] §f\"Welcome to Buckshot Roulette...\"");
             broadcastToPlayers("§8[§cDealer§8] §f\"A game of chance... and survival.\"");
+            broadcastToPlayers("");
+            broadcastToPlayers("§6§l━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+            broadcastToPlayers("§e§l         ⚔ RONDE 1 ⚔");
+            broadcastToPlayers("§7         HP: §c2 ❤  §7| Item: §80");
+            broadcastToPlayers("§6§l━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
             playDealerSound();
 
             Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
@@ -434,14 +492,9 @@ public class BuckshotGame {
                 Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
                     // Rules
                     broadcastToPlayers("§8[§e📋§8] §7Kiri = §cTembak Musuh §7| Kanan = §aTembak Diri Sendiri");
-                    broadcastToPlayers("§8[§e📋§8] §7Ambil dan gunakan item saat giliranmu!");
 
                     Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
-                        // Show items
-                        broadcastToPlayers("§8[§e📦§8] §7Item di meja:");
-                        showCenterItems();
-
-                        // Start first turn (advanceTurn will advance from the offset index to the real first player)
+                        // Start first turn
                         advanceTurn();
                     }, 40L);
                 }, 40L);
@@ -464,7 +517,7 @@ public class BuckshotGame {
             Player p = Bukkit.getPlayer(bp.getUuid());
             if (p != null) {
                 if (!originalLocations.containsKey(p.getUniqueId())) continue;
-                p.playSound(p.getLocation(), Sound.BLOCK_PISTON_CONTRACT, 0.8f, 1.2f);
+                p.playSound(p.getLocation(), Sound.ITEM_CROSSBOW_LOADING_START, 0.8f, 1.2f);
             }
         }
     }
@@ -510,7 +563,7 @@ public class BuckshotGame {
             case BURNER_PHONE: return "HP Tersembunyi §7- §fLihat peluru RANDOM";
             case INVERTER: return "Inverter §7- §fInvert peluru (LIVE↔BLANK)";
             case ADRENALINE: return "Adrenalin §7- §fCuri item lawan";
-            case EXPIRED_MEDICINE: return "Obat Kadaluarsa §7- §a+1 HP §catau §c-1 HP";
+            case EXPIRED_MEDICINE: return "Obat Kadaluarsa §7- §a+2 HP §catau §c-1 HP";
             default: return "Unknown";
         }
     }
@@ -704,6 +757,7 @@ public class BuckshotGame {
         for (BuckshotPlayer p : players) {
             p.setKnownNextBullet(null);
         } // Reset knowledge
+        onBulletRemoved();
 
         if (bullet == null) {
             // Shotgun empty - dramatic reload (reloadBullets handles next turn)
@@ -729,7 +783,6 @@ public class BuckshotGame {
             clearPlayerSaw(shooter);
 
             broadcastHealthStatus();
-            spawnItemChance();
 
             if (shooter.isDead()) {
                 handleDeath(shooter);
@@ -746,7 +799,6 @@ public class BuckshotGame {
             clearPlayerSaw(shooter);
 
             broadcastHealthStatus();
-            spawnItemChance();
 
             // Blank = SAME player gets another turn (don't advance!)
             // Just restart the turn for the current player
@@ -792,6 +844,7 @@ public class BuckshotGame {
         for (BuckshotPlayer p : players) {
             p.setKnownNextBullet(null);
         } // Reset knowledge
+        onBulletRemoved();
 
         if (bullet == null) {
             broadcastToPlayers("§8[§e💨§8] §7CLICK! Shotgun kosong...");
@@ -817,7 +870,6 @@ public class BuckshotGame {
             clearPlayerSaw(shooter);
 
             broadcastHealthStatus();
-            spawnItemChance();
 
             if (target.isDead()) {
                 handleDeath(target);
@@ -834,7 +886,6 @@ public class BuckshotGame {
             clearPlayerSaw(shooter);
 
             broadcastHealthStatus();
-            spawnItemChance();
 
             if (gameActive) {
                 advanceTurn();
@@ -910,7 +961,7 @@ public class BuckshotGame {
         
         Location loc = getPlayerLocation(bp);
         if (loc != null && loc.getWorld() != null) {
-            loc.getWorld().playSound(loc, Sound.ENTITY_GENERIC_DRINK, 1.0f, 1.0f);
+            loc.getWorld().playSound(loc, Sound.ENTITY_GENERIC_BURN, 1.0f, 1.0f);
             loc.getWorld().spawnParticle(Particle.CLOUD, loc.clone().add(0, 0.5, 0), 20, 0.3, 0.5, 0.3, 0.02);
         }
         return true;
@@ -931,9 +982,10 @@ public class BuckshotGame {
         }
 
         Boolean ejectedBullet = bullets.pollFirst();
-                for (BuckshotPlayer p : players) {
+        for (BuckshotPlayer p : players) {
             p.setKnownNextBullet(null);
         } // Reset bot knowledge
+        onBulletRemoved();
 
         if (ejectedBullet == null) return false;
         String bulletType = ejectedBullet ? "§4🔴 LIVE!" : "§2🟢 BLANK!";
@@ -1011,7 +1063,10 @@ public class BuckshotGame {
             loc.getWorld().playSound(loc, Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, 1.5f);
         }
 
-        if (!bp.isBot()) {
+        if (bp.isBot()) {
+            bp.setKnownBulletIndex(randomIndex);
+            bp.setKnownBulletValue(randomBullet);
+        } else {
             Player p = Bukkit.getPlayer(bp.getUuid());
             if (p != null) {
                 Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
@@ -1051,10 +1106,7 @@ public class BuckshotGame {
             }
         }
 
-        String initialType = currentBullet ? "§4LIVE" : "§2BLANK";
-        String newType = invertedBullet ? "§4LIVE" : "§2BLANK";
-
-        broadcastToPlayers("§8[§d🔄§8] §e" + bp.getName() + " §7menggunakan Inverter (" + initialType + " §7➔ " + newType + "§7)");
+        broadcastToPlayers("§8[§d🔄§8] §e" + bp.getName() + " §7menggunakan Inverter");
 
         Location loc = getPlayerLocation(bp);
         if (loc != null && loc.getWorld() != null) {
@@ -1119,9 +1171,9 @@ public class BuckshotGame {
         Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
             Random rand = new Random();
             if (rand.nextBoolean()) {
-                bp.heal(1);
+                bp.heal(2); // Authentic: +2 HP on success
                 syncPlayerHealth(bp);
-                broadcastToPlayers("§8[§a✅§8] §7Obat bekerja! §a" + bp.getName() + " +1 HP");
+                broadcastToPlayers("§8[§a✅§8] §7Obat bekerja! §a" + bp.getName() + " +2 HP");
                 if (loc != null) {
                     loc.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, loc.clone().add(0, 0.5, 0), 15, 0.5, 0.5, 0.5, 0.1);
                 }
@@ -1174,17 +1226,52 @@ public class BuckshotGame {
             loc.getWorld().playSound(loc, Sound.BLOCK_CHAIN_PLACE, 1.0f, 1.0f);
         }
 
-        consumeItemFromInventory(bp, BuckshotGame.HANDCUFFS_MODEL_DATA);
+        // Handcuffs are consumed by the caller (InteractListener/GUIListener/Bot)
         return true;
     }
 
-    private void spawnItemChance() {
-        // 30% chance to spawn a new item in the player's inventory
-        if (new Random().nextInt(10) < 3) {
-            BuckshotPlayer bp = currentPlayer();
-            if (bp != null) {
-                givePlayerItem(bp, getRandomItemType());
+    /**
+     * Authentic Buckshot Roulette: Handcuffs auto-target the NEXT alive player.
+     * No GUI needed.
+     */
+    public boolean useHandcuffsAutoTarget(Player player) {
+        BuckshotPlayer bp = getBuckshotPlayer(player.getUniqueId());
+        if (bp == null) return false;
+        return useHandcuffsAutoTarget(bp);
+    }
+
+    public boolean useHandcuffsAutoTarget(BuckshotPlayer bp) {
+        // Find the next alive player after the current player
+        BuckshotPlayer nextPlayer = getNextAlivePlayerAfter(bp);
+        if (nextPlayer == null) {
+            if (!bp.isBot()) {
+                Player p = Bukkit.getPlayer(bp.getUuid());
+                if (p != null) p.sendMessage("§c⚠ Tidak ada pemain lain untuk diborgol!");
             }
+            return false;
+        }
+        return useHandcuffs(bp, nextPlayer);
+    }
+
+    private BuckshotPlayer getNextAlivePlayerAfter(BuckshotPlayer current) {
+        int startIdx = players.indexOf(current);
+        if (startIdx == -1) return null;
+        int attempts = 0;
+        int idx = startIdx;
+        while (attempts < players.size()) {
+            idx = (idx + 1) % players.size();
+            BuckshotPlayer candidate = players.get(idx);
+            if (candidate.getHp() > 0 && !candidate.getUuid().equals(current.getUuid())) {
+                return candidate;
+            }
+            attempts++;
+        }
+        return null;
+    }
+
+    private void onBulletRemoved() {
+        for (BuckshotPlayer p : players) {
+            p.decrementKnownBulletIndex();
         }
     }
 
@@ -1240,10 +1327,11 @@ public class BuckshotGame {
                 nextKnown = isNextBulletKnown(bot);
                 if (nextKnown != null) {
                     if (nextKnown) { // LIVE
-                        // Use Handcuffs to secure next turn if opponent is not cuffed
-                        BuckshotPlayer opponent = getFirstAliveOpponent(bot);
-                        if (opponent != null && !opponent.isHandcuffed() && bot.getBotItems().contains(ItemType.HANDCUFFS)) {
-                            useHandcuffs(bot, opponent);
+                        // Use Handcuffs to secure next turn (auto-target next player)
+                        BuckshotPlayer nextOpponent = getNextAlivePlayerAfter(bot);
+                        if (nextOpponent != null && !nextOpponent.isHandcuffed() && bot.getBotItems().contains(ItemType.HANDCUFFS)) {
+                            bot.getBotItems().remove(ItemType.HANDCUFFS);
+                            useHandcuffsAutoTarget(bot);
                             scheduleNext(bot, this);
                             return;
                         }
@@ -1375,16 +1463,95 @@ public class BuckshotGame {
     }
 
     private void reloadBullets() {
-        broadcastToPlayers("§8[§e🔄§8] §7Dealer melakukan reload...");
-        playPumpActionSound();
+        if (!gameActive) return;
+
+        // Check if we should advance to the next round
+        if (currentRound < maxRounds) {
+            // Advance to next round
+            currentRound++;
+            startNewRound();
+        } else {
+            // Already at max round — just reload bullets within same round
+            subRound++;
+            broadcastToPlayers("§8[§e🔄§8] §7Dealer melakukan reload...");
+            playPumpActionSound();
+
+            Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
+                if (!gameActive) return;
+                initializeBullets();
+                broadcastToPlayers("§8[§c🔫§8] §7Memuat: §c" + getLiveBulletCount() + " LIVE §f| §a" + getBlankBulletCount() + " BLANK");
+                distributeItemsToPlayers();
+                advanceTurn();
+            }, 40L);
+        }
+    }
+
+    private void startNewRound() {
+        // Determine HP for new round
+        int newMaxHp;
+        switch (currentRound) {
+            case 2: newMaxHp = 4; break;
+            case 3: newMaxHp = 6; break;
+            default: newMaxHp = 4; break;
+        }
+
+        // Dramatic round transition
+        broadcastToPlayers("");
+        broadcastToPlayers("§6§l━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+        broadcastToPlayers("§e§l         ⚔ RONDE " + currentRound + " ⚔");
+        broadcastToPlayers("§6§l━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━");
+        broadcastToPlayers("");
+
+        // Title for all alive players
+        for (BuckshotPlayer bp : getAlivePlayers()) {
+            if (!bp.isBot()) {
+                Player p = Bukkit.getPlayer(bp.getUuid());
+                if (p != null) {
+                    p.sendTitle("§e§l⚔ RONDE " + currentRound + " ⚔", "§7HP: §c" + newMaxHp + " ❤", 20, 60, 20);
+                    p.playSound(p.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 0.5f, 0.8f);
+                }
+            }
+        }
 
         Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
             if (!gameActive) return;
+
+            // Reset HP for all alive players
+            for (BuckshotPlayer bp : getAlivePlayers()) {
+                bp.setMaxHp(newMaxHp);
+                bp.setHp(newMaxHp);
+                bp.setHandcuffed(false);
+                bp.setHasSaw(false);
+                syncPlayerHealth(bp);
+            }
+
+            // Clear old items and give new ones
+            for (BuckshotPlayer bp : getAlivePlayers()) {
+                if (!bp.isBot()) {
+                    Player p = Bukkit.getPlayer(bp.getUuid());
+                    if (p != null) {
+                        // Clear items but keep shotgun
+                        for (int slot = 0; slot < 9; slot++) {
+                            if (slot == 4) continue; // Keep shotgun
+                            p.getInventory().setItem(slot, null);
+                        }
+                    }
+                } else {
+                    bp.getBotItems().clear();
+                }
+            }
+
+            // Load new bullets and distribute items
             initializeBullets();
             broadcastToPlayers("§8[§c🔫§8] §7Memuat: §c" + getLiveBulletCount() + " LIVE §f| §a" + getBlankBulletCount() + " BLANK");
             distributeItemsToPlayers();
-            advanceTurn(); // Use advanceTurn to properly move to next player
-        }, 40L);
+
+            // Show health status
+            showHealthStatus();
+
+            // Start next turn
+            advanceTurn();
+        }, 60L);
     }
 
     private void handleDeath(Player player) {

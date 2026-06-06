@@ -82,7 +82,8 @@ public class InteractListener implements Listener {
                 game.refreshPlayerShotgun(player);
             }
             case BuckshotGame.HANDCUFFS_MODEL_DATA -> {
-                handleHandcuffs(player);
+                // Authentic: auto-target next alive player (no GUI)
+                if (game.useHandcuffsAutoTarget(player)) consumeItemInHand(player);
                 game.refreshPlayerShotgun(player);
             }
             case BuckshotGame.HANDSAW_MODEL_DATA -> {
@@ -131,9 +132,5 @@ public class InteractListener implements Listener {
             // Left click = open target GUI
             TargetGUI.openTargetSelection(player);
         }
-    }
-
-    private void handleHandcuffs(Player player) {
-        TargetGUI.openHandcuffSelection(player);
     }
 }
