@@ -100,11 +100,9 @@ public class BuckshotGame {
             this.players.add(bp);
 
             // Initialize tactical hints for each player
-            tacticalHints.onGameStart(p, this);
-
-            // CRITICAL FIX: Don't clear inventory or sync health here!
-            // Do it in start() after teleporting to arena
-            // This prevents shotgun from disappearing before game starts
+            if (tacticalHints != null) {
+                tacticalHints.onGameStart(p, this);
+            }
         }
     }
 
@@ -583,8 +581,9 @@ public class BuckshotGame {
             arenaBuilder = BuckshotRoulette.getInstance().getArenaBuilder();
             arenaBuilder.buildArena(gameId, players);
 
-            // CRITICAL FIX: Teleport all players to arena BEFORE giving items
-            // and spawn shotgun for ALL players (not just current turn player)
+            actionLocked = true;
+
+            // Teleport all players to arena BEFORE giving items
             for (BuckshotPlayer bp : players) {
                 if (!bp.isBot()) {
                     Player p = Bukkit.getPlayer(bp.getUuid());
@@ -822,7 +821,7 @@ public class BuckshotGame {
             audioManager.startHeartbeat(currentBukkit, currentBuckshotPlayer.getHp(), currentBuckshotPlayer.getMaxHp());
         }
 
-        // CRITICAL FIX: Ensure shotgun is in slot 4 AND refresh it every turn
+        // Ensure shotgun is in slot 4 and refreshed
         // This fixes the issue where shotgun disappears after using items
         // First, clear any existing shotguns in inventory to prevent duplicates
         for (int i = 0; i < currentBukkit.getInventory().getSize(); i++) {
@@ -2448,7 +2447,7 @@ public class BuckshotGame {
                     audioManager.stopHeartbeat(p);
                 }
 
-                // CRITICAL: Save the player's current arena location BEFORE changing gamemode
+                // Save the player's current arena location BEFORE changing gamemode
                 // GameMode.SPECTATOR auto-teleports to world spawn, so we must counter that
                 final Location arenaLoc = p.getLocation().clone();
                 p.getInventory().clear();
@@ -2612,7 +2611,7 @@ public class BuckshotGame {
             if (p != null) {
                 if (!originalLocations.containsKey(p.getUniqueId())) continue;
 
-                // CRITICAL: Restore GameMode FIRST so the player is back in Survival
+                // Restore GameMode FIRST so the player is back in Survival
                 // before we try to set health, inventory, and teleport
                 GameMode originalGM = originalGameModes.get(p.getUniqueId());
                 if (originalGM != null) {
@@ -2743,7 +2742,7 @@ public class BuckshotGame {
         }
     }
 
-    // CRITICAL FIX: Method to refresh shotgun in player's inventory
+    // Method to refresh shotgun in player's inventory
     public void refreshPlayerShotgun(Player player) {
         if (player == null || !gameActive) return;
 
