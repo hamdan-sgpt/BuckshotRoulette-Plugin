@@ -524,9 +524,27 @@ public class MainCommand implements CommandExecutor, TabCompleter {
             completions.addAll(Arrays.asList("create", "invite", "accept", "start", "info", "kick", "leave"));
         } else if (args.length == 3 && args[0].equalsIgnoreCase("party") && args[1].equalsIgnoreCase("invite")) {
             // Return online players
+            Player senderPlayer = (Player) sender;
+            Party party = parties.get(senderPlayer.getUniqueId());
+            
             completions = Bukkit.getOnlinePlayers().stream()
+                .filter(p -> p != senderPlayer) // Not self
+                .filter(p -> party == null || !party.getMembers().contains(p.getName())) // Not already in party
+                .filter(p -> {
+                    // Not already invited by this leader
+                    UUID pendingInviteLeader = partyInvites.get(p.getUniqueId());
+                    return pendingInviteLeader == null || !pendingInviteLeader.equals(senderPlayer.getUniqueId());
+                })
                 .map(Player::getName)
                 .collect(Collectors.toList());
+        } else if (args.length == 3 && args[0].equalsIgnoreCase("party") && args[1].equalsIgnoreCase("kick")) {
+            Player senderPlayer = (Player) sender;
+            Party party = parties.get(senderPlayer.getUniqueId());
+            if (party != null) {
+                completions = party.getMembers().stream()
+                    .filter(name -> !name.equals(senderPlayer.getName())) // Cannot kick self
+                    .collect(Collectors.toList());
+            }
         }
 
         String current = args[args.length - 1].toLowerCase();
