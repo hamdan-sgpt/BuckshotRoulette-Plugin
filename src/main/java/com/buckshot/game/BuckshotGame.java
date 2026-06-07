@@ -532,13 +532,16 @@ public class BuckshotGame {
         initialLiveBullets = getLiveBulletCount();
         initialBlankBullets = getBlankBulletCount();
 
-        // Sound effect for loading
+        // Sound effect and Title for loading
         for (BuckshotPlayer bp : players) {
             if (bp.isDead()) continue;
             Player p = Bukkit.getPlayer(bp.getUuid());
             if (p != null) {
                 if (!originalLocations.containsKey(p.getUniqueId())) continue;
                 p.playSound(p.getLocation(), Sound.BLOCK_CHEST_LOCKED, 1.0f, 0.5f);
+                if (!bp.isBot()) {
+                    p.sendTitle("§c" + initialLiveBullets + " LIVE §8| §a" + initialBlankBullets + " BLANK", "§7Peluru dimasukkan secara acak...", 10, 60, 20);
+                }
             }
         }
     }
