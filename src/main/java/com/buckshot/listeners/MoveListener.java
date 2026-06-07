@@ -17,7 +17,10 @@ public class MoveListener implements Listener {
 
     @EventHandler
     public void onPlayerMove(PlayerMoveEvent event) {
+        if (BuckshotRoulette.getInstance() == null) return;
+
         Player player = event.getPlayer();
+        if (player == null) return;
 
         // Check if player is in an active game and is not a spectator
         BuckshotGame game = BuckshotRoulette.getInstance().getGameManager().getPlayerGame(player);

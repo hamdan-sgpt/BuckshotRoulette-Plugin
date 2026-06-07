@@ -1,9 +1,14 @@
 {
-  "parent": "minecraft:item/generated",
+  "parent": "item/generated",
   "textures": {
-    "layer0": "minecraft:item/paper"
+    "layer0": "item/paper"
   },
   "overrides": [
-    { "predicate": { "custom_model_data": 10003 }, "model": "buckshot:item/cigarette" }
+    {
+      "predicate": {
+        "custom_model_data": 10003
+      },
+      "model": "buckshot:item/cigarette"
+    }
   ]
 }

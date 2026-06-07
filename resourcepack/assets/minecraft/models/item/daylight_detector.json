@@ -1,9 +1,14 @@
 {
-  "parent": "minecraft:item/generated",
+  "parent": "item/generated",
   "textures": {
-    "layer0": "minecraft:item/daylight_detector"
+    "layer0": "item/daylight_detector"
   },
   "overrides": [
-    { "predicate": { "custom_model_data": 10008 }, "model": "buckshot:item/inverter" }
+    {
+      "predicate": {
+        "custom_model_data": 10008
+      },
+      "model": "buckshot:item/inverter"
+    }
   ]
 }

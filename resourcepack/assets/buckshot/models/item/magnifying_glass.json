@@ -1,31 +1,76 @@
 {
-  "parent": "minecraft:item/generated",
+  "parent": "item/handheld",
   "textures": {
-    "layer0": "minecraft:item/spyglass"
+    "layer0": "buckshot:item/magnifying_glass"
   },
   "display": {
     "ground": {
-      "rotation": [ 0, 0, 0 ],
-      "translation": [ 0, 3, 0 ],
-      "scale": [ 2, 2, 2 ]
+      "rotation": [
+        0,
+        0,
+        0
+      ],
+      "translation": [
+        0,
+        3,
+        0
+      ],
+      "scale": [
+        2,
+        2,
+        2
+      ]
     },
     "fixed": {
-      "rotation": [ 0, 180, 0 ],
-      "translation": [ 0, 0, 0 ],
-      "scale": [ 2.5, 2.5, 2.5 ]
+      "rotation": [
+        0,
+        180,
+        0
+      ],
+      "translation": [
+        0,
+        0,
+        0
+      ],
+      "scale": [
+        2.5,
+        2.5,
+        2.5
+      ]
     },
     "thirdperson_righthand": {
-      "rotation": [ -80, 0, 0 ],
-      "translation": [ 0, 4, 2 ],
-      "scale": [ 1.8, 1.8, 1.8 ]
+      "rotation": [
+        -80,
+        0,
+        0
+      ],
+      "translation": [
+        0,
+        4,
+        2
+      ],
+      "scale": [
+        1.8,
+        1.8,
+        1.8
+      ]
     },
     "firstperson_righthand": {
-      "rotation": [ 0, -45, 0 ],
-      "translation": [ 0, 4, 0 ],
-      "scale": [ 2, 2, 2 ]
+      "rotation": [
+        0,
+        -45,
+        0
+      ],
+      "translation": [
+        0,
+        4,
+        0
+      ],
+      "scale": [
+        2,
+        2,
+        2
+      ]
     }
-  },
-  "description": {
-    "text": "§e§l🔍 KACA PEMESAR\n§7See the next bullet"
   }
 }

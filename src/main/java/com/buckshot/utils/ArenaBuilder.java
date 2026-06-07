@@ -31,8 +31,11 @@ public class ArenaBuilder {
     }
 
     public void buildArena(UUID gameId, List<com.buckshot.game.BuckshotPlayer> players) {
+        if (BuckshotRoulette.getInstance() == null || players == null || players.isEmpty()) return;
+
         // Create world or get existing
         World world = getOrCreateWorld();
+        if (world == null) return;
 
         // Generate random base position
         int baseX = new Random().nextInt(1000) - 500;

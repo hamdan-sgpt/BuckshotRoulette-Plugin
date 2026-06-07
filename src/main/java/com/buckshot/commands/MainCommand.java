@@ -71,6 +71,10 @@ public class MainCommand implements CommandExecutor, TabCompleter {
     }
 
     private void handlePlay(Player player, String[] args) {
+        if (BuckshotRoulette.getInstance() == null) {
+            player.sendMessage("§c⚠ Plugin belum siap!");
+            return;
+        }
         if (BuckshotRoulette.getInstance().getGameManager().isPlayerInGame(player)) {
             player.sendMessage("§c⚠ Kamu sudah dalam game!");
             return;
@@ -320,6 +324,10 @@ public class MainCommand implements CommandExecutor, TabCompleter {
     }
 
     private void startPartyGame(Player player) {
+        if (BuckshotRoulette.getInstance() == null) {
+            player.sendMessage("§c⚠ Plugin belum siap!");
+            return;
+        }
         // Check auto-proceed config
         boolean autoProceed = BuckshotRoulette.getInstance().getConfigManager() != null &&
                               BuckshotRoulette.getInstance().getConfigManager().isAutoProceedAlwaysAllow();
@@ -432,6 +440,10 @@ public class MainCommand implements CommandExecutor, TabCompleter {
     }
 
     private void handleStart(Player player) {
+        if (BuckshotRoulette.getInstance() == null) {
+            player.sendMessage("§c⚠ Plugin belum siap!");
+            return;
+        }
         if (!BuckshotRoulette.getInstance().getGameManager().isPlayerInGame(player)) {
             player.sendMessage("§c⚠ Kamu tidak dalam game!");
             return;
@@ -441,6 +453,10 @@ public class MainCommand implements CommandExecutor, TabCompleter {
     }
 
     private void handleLeave(Player player) {
+        if (BuckshotRoulette.getInstance() == null) {
+            player.sendMessage("§c⚠ Plugin belum siap!");
+            return;
+        }
         BuckshotGame game = BuckshotRoulette.getInstance().getGameManager().getPlayerGame(player);
         if (game == null) {
             player.sendMessage("§c⚠ Kamu tidak dalam game!");
@@ -452,6 +468,10 @@ public class MainCommand implements CommandExecutor, TabCompleter {
     }
 
     private void handleStatus(Player player) {
+        if (BuckshotRoulette.getInstance() == null) {
+            player.sendMessage("§c⚠ Plugin belum siap!");
+            return;
+        }
         BuckshotGame game = BuckshotRoulette.getInstance().getGameManager().getPlayerGame(player);
         if (game == null) {
             player.sendMessage("§c⚠ Kamu tidak dalam game!");

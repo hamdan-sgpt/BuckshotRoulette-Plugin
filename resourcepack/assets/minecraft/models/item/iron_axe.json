@@ -1,9 +1,14 @@
 {
-  "parent": "minecraft:item/handheld",
+  "parent": "item/handheld",
   "textures": {
-    "layer0": "minecraft:item/iron_axe"
+    "layer0": "item/iron_axe"
   },
   "overrides": [
-    { "predicate": { "custom_model_data": 10006 }, "model": "buckshot:item/handsaw" }
+    {
+      "predicate": {
+        "custom_model_data": 10006
+      },
+      "model": "buckshot:item/handsaw"
+    }
   ]
 }

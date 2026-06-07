@@ -26,33 +26,44 @@ public class GUIListener implements Listener {
             return;
         }
 
+        // Null safety check
+        if (BuckshotRoulette.getInstance() == null) return;
+
         String title = event.getView().getTitle();
 
         // Handle Target Selection GUI
         if (title.equals(TargetGUI.TARGET_GUI_TITLE)) {
             event.setCancelled(true);
-            handleTargetSelection(player, event);
+            if (event.getClickedInventory() == event.getView().getTopInventory()) {
+                handleTargetSelection(player, event);
+            }
             return;
         }
 
         // Handle Handcuff Selection GUI
         if (title.equals(TargetGUI.HANDCUFF_GUI_TITLE)) {
             event.setCancelled(true);
-            handleHandcuffSelection(player, event);
+            if (event.getClickedInventory() == event.getView().getTopInventory()) {
+                handleHandcuffSelection(player, event);
+            }
             return;
         }
 
         // Handle Adrenaline Target Selection GUI
         if (title.equals(TargetGUI.ADRENALINE_TARGET_GUI_TITLE)) {
             event.setCancelled(true);
-            handleAdrenalineTargetSelection(player, event);
+            if (event.getClickedInventory() == event.getView().getTopInventory()) {
+                handleAdrenalineTargetSelection(player, event);
+            }
             return;
         }
 
         // Handle Adrenaline Steal Item Selection GUI
         if (title.startsWith(TargetGUI.ADRENALINE_STEAL_GUI_PREFIX)) {
             event.setCancelled(true);
-            handleAdrenalineStealSelection(player, event, title);
+            if (event.getClickedInventory() == event.getView().getTopInventory()) {
+                handleAdrenalineStealSelection(player, event, title);
+            }
             return;
         }
 
@@ -61,11 +72,18 @@ public class GUIListener implements Listener {
         if (game != null && game.isGameActive()) {
             // Block all clicks during game to prevent inventory manipulation
             event.setCancelled(true);
+            
+            // Also block GUI interactions if game is reloading
+            if (game.isReloading()) {
+                player.closeInventory();
+                return;
+            }
         }
     }
 
     @EventHandler
     public void onPlayerDropItem(org.bukkit.event.player.PlayerDropItemEvent event) {
+        if (BuckshotRoulette.getInstance() == null) return;
         Player player = event.getPlayer();
         BuckshotGame game = BuckshotRoulette.getInstance().getGameManager().getPlayerGame(player);
         if (game != null && game.isGameActive()) {
@@ -75,6 +93,7 @@ public class GUIListener implements Listener {
 
     @EventHandler
     public void onInventoryDrag(org.bukkit.event.inventory.InventoryDragEvent event) {
+        if (BuckshotRoulette.getInstance() == null) return;
         if (event.getWhoClicked() instanceof Player player) {
             BuckshotGame game = BuckshotRoulette.getInstance().getGameManager().getPlayerGame(player);
             if (game != null && game.isGameActive()) {
@@ -85,6 +104,7 @@ public class GUIListener implements Listener {
 
     @EventHandler
     public void onPlayerSwapHandItems(org.bukkit.event.player.PlayerSwapHandItemsEvent event) {
+        if (BuckshotRoulette.getInstance() == null) return;
         Player player = event.getPlayer();
         BuckshotGame game = BuckshotRoulette.getInstance().getGameManager().getPlayerGame(player);
         if (game != null && game.isGameActive()) {
@@ -105,6 +125,11 @@ public class GUIListener implements Listener {
 
         BuckshotGame game = BuckshotRoulette.getInstance().getGameManager().getPlayerGame(player);
         if (game != null) {
+            if (!game.isPlayerTurn(player)) {
+                player.closeInventory();
+                player.sendMessage("§c⚠ Bukan giliranmu!");
+                return;
+            }
             BuckshotPlayer targetBp = game.getBuckshotPlayer(targetUuid);
             if (targetBp == null) {
                 player.sendMessage("§c⚠ Target tidak ditemukan!");
@@ -135,6 +160,11 @@ public class GUIListener implements Listener {
 
         BuckshotGame game = BuckshotRoulette.getInstance().getGameManager().getPlayerGame(player);
         if (game != null) {
+            if (!game.isPlayerTurn(player)) {
+                player.closeInventory();
+                player.sendMessage("§c⚠ Bukan giliranmu!");
+                return;
+            }
             BuckshotPlayer targetBp = game.getBuckshotPlayer(targetUuid);
             if (targetBp == null) {
                 player.sendMessage("§c⚠ Target tidak ditemukan!");
@@ -159,6 +189,11 @@ public class GUIListener implements Listener {
 
         BuckshotGame game = BuckshotRoulette.getInstance().getGameManager().getPlayerGame(player);
         if (game != null) {
+            if (!game.isPlayerTurn(player)) {
+                player.closeInventory();
+                player.sendMessage("§c⚠ Bukan giliranmu!");
+                return;
+            }
             BuckshotPlayer targetBp = game.getBuckshotPlayer(targetUuid);
             if (targetBp == null) {
                 player.sendMessage("§c⚠ Target tidak ditemukan!");
@@ -183,6 +218,12 @@ public class GUIListener implements Listener {
             return;
         }
 
+        if (!game.isPlayerTurn(player)) {
+            player.closeInventory();
+            player.sendMessage("§c⚠ Bukan giliranmu!");
+            return;
+        }
+
         BuckshotPlayer targetBp = null;
         for (BuckshotPlayer bp : game.getPlayers()) {
             if (bp.getName().equals(targetName)) {
@@ -201,30 +242,40 @@ public class GUIListener implements Listener {
             clickedItem.getItemMeta().getCustomModelData() : 0;
 
         if (modelData >= BuckshotGame.MAGNIFYING_GLASS_MODEL_DATA && modelData <= BuckshotGame.EXPIRED_MEDICINE_MODEL_DATA) {
-            game.consumeItemFromInventory(targetBp, modelData);
-            game.consumeItemFromInventory(game.getBuckshotPlayer(player.getUniqueId()), BuckshotGame.ADRENALINE_MODEL_DATA);
-
-            player.closeInventory();
-            player.sendMessage("§a✅ Kamu mencuri dan menggunakan " + clickedItem.getItemMeta().getDisplayName() + " §adari " + targetBp.getName() + "!");
-            
-            if (!targetBp.isBot()) {
-                Player targetPlayer = Bukkit.getPlayer(targetBp.getUuid());
-                if (targetPlayer != null) {
-                    targetPlayer.sendMessage("§c⚠ " + player.getName() + " mencuri " + clickedItem.getItemMeta().getDisplayName() + " §cmilikmu menggunakan Adrenalin!");
-                }
-            }
-
             BuckshotPlayer shooterBp = game.getBuckshotPlayer(player.getUniqueId());
+            boolean success = false;
+            
+            // Try to use the item first
             switch (modelData) {
-                case BuckshotGame.MAGNIFYING_GLASS_MODEL_DATA -> game.useMagnifyingGlass(shooterBp);
-                case BuckshotGame.CIGARETTE_MODEL_DATA -> game.useCigarette(shooterBp);
-                case BuckshotGame.BEER_MODEL_DATA -> game.useBeer(shooterBp);
-                case BuckshotGame.HANDSAW_MODEL_DATA -> game.useHandsaw(shooterBp);
-                case BuckshotGame.BURNER_PHONE_MODEL_DATA -> game.useBurnerPhone(shooterBp);
-                case BuckshotGame.INVERTER_MODEL_DATA -> game.useInverter(shooterBp);
-                case BuckshotGame.EXPIRED_MEDICINE_MODEL_DATA -> game.useExpiredMedicine(shooterBp);
-                case BuckshotGame.ADRENALINE_MODEL_DATA -> game.useAdrenaline(shooterBp);
-                case BuckshotGame.HANDCUFFS_MODEL_DATA -> game.useHandcuffs(shooterBp, targetBp);
+                case BuckshotGame.MAGNIFYING_GLASS_MODEL_DATA -> success = game.useMagnifyingGlass(shooterBp);
+                case BuckshotGame.CIGARETTE_MODEL_DATA -> success = game.useCigarette(shooterBp);
+                case BuckshotGame.BEER_MODEL_DATA -> success = game.useBeer(shooterBp);
+                case BuckshotGame.HANDSAW_MODEL_DATA -> success = game.useHandsaw(shooterBp);
+                case BuckshotGame.BURNER_PHONE_MODEL_DATA -> success = game.useBurnerPhone(shooterBp);
+                case BuckshotGame.INVERTER_MODEL_DATA -> success = game.useInverter(shooterBp);
+                case BuckshotGame.EXPIRED_MEDICINE_MODEL_DATA -> success = game.useExpiredMedicine(shooterBp);
+                case BuckshotGame.ADRENALINE_MODEL_DATA -> success = game.useAdrenaline(shooterBp);
+                case BuckshotGame.HANDCUFFS_MODEL_DATA -> success = game.useHandcuffs(shooterBp, targetBp);
+            }
+            
+            if (success) {
+                // If successful, consume the stolen item from target and Adrenaline from the thief
+                game.consumeItemFromInventory(targetBp, modelData);
+                game.consumeItemFromInventory(shooterBp, BuckshotGame.ADRENALINE_MODEL_DATA);
+                
+                player.closeInventory();
+                player.sendMessage("§a✅ Kamu mencuri dan menggunakan " + clickedItem.getItemMeta().getDisplayName() + " §adari " + targetBp.getName() + "!");
+                
+                if (!targetBp.isBot()) {
+                    Player targetPlayer = Bukkit.getPlayer(targetBp.getUuid());
+                    if (targetPlayer != null) {
+                        targetPlayer.sendMessage("§c⚠ " + player.getName() + " mencuri " + clickedItem.getItemMeta().getDisplayName() + " §cmilikmu menggunakan Adrenalin!");
+                    }
+                }
+                game.refreshPlayerShotgun(player);
+            } else {
+                player.closeInventory();
+                // If it fails, do nothing. The player keeps their Adrenaline.
             }
         }
     }

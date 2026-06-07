@@ -23,6 +23,7 @@ public class TargetGUI {
     public static final String HANDCUFF_GUI_TITLE = "§e§lPILIH UNTUK DIBORGOL";
 
     public static void openTargetSelection(Player player) {
+        if (player == null || BuckshotRoulette.getInstance() == null) return;
         BuckshotGame game = BuckshotRoulette.getInstance().getGameManager().getPlayerGame(player);
         if (game == null) return;
 
@@ -33,6 +34,11 @@ public class TargetGUI {
             if (bp.getHp() > 0 && !bp.getUuid().equals(player.getUniqueId())) {
                 alivePlayers.add(bp);
             }
+        }
+
+        if (alivePlayers.isEmpty()) {
+            player.sendMessage("§c⚠ Tidak ada pemain lain untuk ditembak!");
+            return;
         }
 
         // Calculate size (multiples of 9, max 54)
@@ -57,6 +63,7 @@ public class TargetGUI {
     }
 
     public static void openHandcuffSelection(Player player) {
+        if (player == null || BuckshotRoulette.getInstance() == null) return;
         BuckshotGame game = BuckshotRoulette.getInstance().getGameManager().getPlayerGame(player);
         if (game == null) return;
 
@@ -191,6 +198,7 @@ public class TargetGUI {
     public static final String ADRENALINE_STEAL_GUI_PREFIX = "§4§lCURI DARI: ";
 
     public static void openAdrenalineTargetSelection(Player player) {
+        if (player == null || BuckshotRoulette.getInstance() == null) return;
         BuckshotGame game = BuckshotRoulette.getInstance().getGameManager().getPlayerGame(player);
         if (game == null) return;
 
@@ -256,6 +264,7 @@ public class TargetGUI {
     }
 
     public static void openAdrenalineStealItemSelection(Player player, BuckshotPlayer target) {
+        if (player == null || target == null) return;
         Inventory gui = Bukkit.createInventory(null, 9, ADRENALINE_STEAL_GUI_PREFIX + target.getName());
 
         if (target.isBot()) {
@@ -297,6 +306,12 @@ public class TargetGUI {
                         }
                     }
                     gui.setItem(slot, createFiller());
+                }
+            } else {
+                // Fill with filler if target player is not online
+                ItemStack filler = createFiller();
+                for (int i = 0; i < 9; i++) {
+                    gui.setItem(i, filler);
                 }
             }
         }

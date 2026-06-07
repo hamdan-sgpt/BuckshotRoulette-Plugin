@@ -1,9 +1,14 @@
 {
-  "parent": "minecraft:item/generated",
+  "parent": "item/generated",
   "textures": {
-    "layer0": "minecraft:item/honey_bottle"
+    "layer0": "item/honey_bottle"
   },
   "overrides": [
-    { "predicate": { "custom_model_data": 10004 }, "model": "buckshot:item/beer" }
+    {
+      "predicate": {
+        "custom_model_data": 10004
+      },
+      "model": "buckshot:item/beer"
+    }
   ]
 }

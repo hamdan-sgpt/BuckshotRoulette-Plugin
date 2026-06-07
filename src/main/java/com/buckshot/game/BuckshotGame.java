@@ -2,6 +2,9 @@ package com.buckshot.game;
 
 import com.buckshot.BuckshotRoulette;
 import com.buckshot.utils.ArenaBuilder;
+import com.buckshot.utils.AudioManager;
+import com.buckshot.utils.TacticalHints;
+import com.buckshot.utils.VisualEffects;
 import org.bukkit.*;
 import org.bukkit.entity.Player;
 import org.bukkit.inventory.ItemStack;
@@ -10,12 +13,15 @@ import org.bukkit.scheduler.BukkitRunnable;
 
 import java.util.*;
 import java.util.stream.Collectors;
+import com.buckshot.utils.BuckshotScoreboard;
 
 public class BuckshotGame {
 
     private final UUID gameId;
     private final List<BuckshotPlayer> players;
     private LinkedList<Boolean> bullets; // true = LIVE, false = BLANK
+    private int initialLiveBullets;
+    private int initialBlankBullets;
     private final Map<UUID, Location> originalLocations;
     private final Map<UUID, ItemStack[]> originalInventories;
     private final Map<UUID, Integer> originalHealth; // Tracks if player has inverter active
@@ -30,6 +36,13 @@ public class BuckshotGame {
     private int maxRounds;
     private boolean isDoubleOrNothing;
     private int subRound; // tracks reloads within a round
+    private boolean isReloading;
+    private boolean actionLocked;
+
+    // Manager references for realistic effects
+    private VisualEffects visualEffects;
+    private AudioManager audioManager;
+    private TacticalHints tacticalHints;
 
     // Item configs - Custom Model Data
     public static final int SHOTGUN_MODEL_DATA = 10001;
@@ -68,6 +81,13 @@ public class BuckshotGame {
         this.maxRounds = 3; // 3 rounds like the original game
         this.isDoubleOrNothing = false;
         this.subRound = 0;
+        this.isReloading = false;
+        this.actionLocked = false;
+
+        // Initialize managers
+        this.visualEffects = BuckshotRoulette.getInstance().getVisualEffects();
+        this.audioManager = BuckshotRoulette.getInstance().getAudioManager();
+        this.tacticalHints = BuckshotRoulette.getInstance().getTacticalHints();
 
         for (Player p : players) {
             originalLocations.put(p.getUniqueId(), p.getLocation().clone());
@@ -75,9 +95,12 @@ public class BuckshotGame {
             originalHealth.put(p.getUniqueId(), (int) p.getHealth());
             originalGameModes.put(p.getUniqueId(), p.getGameMode());
             BuckshotPlayer bp = new BuckshotPlayer(p.getUniqueId(), p.getName(), players.indexOf(p));
-            bp.setHp(2); // Round 1: 2 HP (authentic)
-            bp.setMaxHp(2);
+            bp.setHp(3); // Round 1: 3 HP (Buckshot 2.0)
+            bp.setMaxHp(3);
             this.players.add(bp);
+
+            // Initialize tactical hints for each player
+            tacticalHints.onGameStart(p, this);
 
             // CRITICAL FIX: Don't clear inventory or sync health here!
             // Do it in start() after teleporting to arena
@@ -96,6 +119,12 @@ public class BuckshotGame {
         if (bp.isBot()) return;
         Player player = Bukkit.getPlayer(bp.getUuid());
         if (player == null) return;
+        
+        // Update Heartbeat state safely (it auto-cancels if HP is high enough)
+        if (audioManager != null) {
+            audioManager.startHeartbeat(player, bp.getHp(), bp.getMaxHp());
+        }
+
         org.bukkit.attribute.AttributeInstance maxHealthAttr = player.getAttribute(org.bukkit.attribute.Attribute.MAX_HEALTH);
         if (maxHealthAttr != null) {
             maxHealthAttr.setBaseValue(bp.getMaxHp() * 2);
@@ -109,13 +138,43 @@ public class BuckshotGame {
         }
     }
 
+    public void syncPlayerToBot(Player player, BuckshotPlayer bp) {
+        bp.setBot(true);
+        bp.getBotItems().clear();
+        for (org.bukkit.inventory.ItemStack item : player.getInventory().getContents()) {
+            if (item != null && item.hasItemMeta() && item.getItemMeta().hasCustomModelData()) {
+                int modelData = item.getItemMeta().getCustomModelData();
+                ItemType type = getItemTypeFromModelData(modelData);
+                if (type != null) {
+                    for (int i = 0; i < item.getAmount(); i++) {
+                        bp.getBotItems().add(type);
+                    }
+                }
+            }
+        }
+        player.getInventory().clear();
+    }
+
+    public void syncBotToPlayer(Player player, BuckshotPlayer bp) {
+        bp.setBot(false);
+        player.getInventory().clear();
+        org.bukkit.inventory.ItemStack shotgun = createShotgunItem();
+        player.getInventory().setItem(4, shotgun);
+        for (ItemType type : bp.getBotItems()) {
+            player.getInventory().addItem(createItemStack(type));
+        }
+        bp.getBotItems().clear();
+    }
+
+
+
     public void addBot(String name) {
         UUID botUuid = UUID.randomUUID();
         int seatIndex = this.players.size();
         BuckshotPlayer bot = new BuckshotPlayer(botUuid, name, seatIndex, true);
-        // Set round 1 HP (same as human players)
-        bot.setHp(2);
-        bot.setMaxHp(2);
+        // Set round 1 HP
+        bot.setHp(3);
+        bot.setMaxHp(3);
         this.players.add(bot);
     }
 
@@ -139,38 +198,90 @@ public class BuckshotGame {
         return null;
     }
 
-    private void distributeItemsToPlayers() {
-        // Authentic Buckshot Roulette: Items per round
-        // Round 1: 0 items, Round 2: 2 items, Round 3: 4 items
+    public boolean isReloading() {
+        return isReloading;
+    }
+
+    public boolean isActionLocked() {
+        return actionLocked;
+    }
+
+    public void setActionLocked(boolean locked) {
+        this.actionLocked = locked;
+    }
+
+    private void distributeItemsToPlayers(Runnable onComplete) {
+        // Buckshot 2.0: Items per round
         int itemsPerPlayer;
         switch (currentRound) {
-            case 1: itemsPerPlayer = 0; break;
-            case 2: itemsPerPlayer = 2; break;
-            case 3: itemsPerPlayer = 4; break;
+            case 1: itemsPerPlayer = 3; break;
+            case 2: itemsPerPlayer = 4; break;
+            case 3: itemsPerPlayer = 5; break;
             default: itemsPerPlayer = 4; break;
         }
 
-        if (itemsPerPlayer == 0) return; // Round 1: no items
+        if (itemsPerPlayer == 0) {
+            if (onComplete != null) onComplete.run();
+            return; // Should not happen in 2.0
+        }
 
-        for (BuckshotPlayer bp : getAlivePlayers()) {
-            // Check how many item slots are available (max 8 total: slots 0-3 and 5-8)
-            int currentItemCount = countPlayerItems(bp);
-            int canGive = Math.min(itemsPerPlayer, 8 - currentItemCount);
-
-            for (int i = 0; i < canGive; i++) {
-                ItemType itemType = getRandomItemType();
-                if (bp.isBot()) {
-                    if (bp.getBotItems().size() < 8) {
-                        bp.getBotItems().add(itemType);
-                    }
-                } else {
-                    Player p = Bukkit.getPlayer(bp.getUuid());
-                    if (p != null) {
-                        givePlayerItem(p, itemType);
-                    }
+        // Visual distribution effect
+        Location centerLoc = null;
+        if (visualEffects != null) {
+            if (players.size() >= 2) {
+                Player p1 = Bukkit.getPlayer(players.get(0).getUuid());
+                Player p2 = Bukkit.getPlayer(players.get(1).getUuid());
+                if (p1 != null && p2 != null) {
+                    centerLoc = p1.getLocation().clone().add(p2.getLocation()).multiply(0.5);
                 }
             }
+            if (centerLoc != null) {
+                visualEffects.playItemDistributionAnimation(centerLoc);
+            }
         }
+        final Location center = centerLoc;
+
+        // Distribute 1 item every 10 ticks
+        new BukkitRunnable() {
+            int round = 0;
+            @Override
+            public void run() {
+                if (round >= itemsPerPlayer) {
+                    if (onComplete != null) onComplete.run();
+                    cancel();
+                    return;
+                }
+                
+                boolean gaveAny = false;
+                for (BuckshotPlayer bp : getAlivePlayers()) {
+                    // Check how many item slots are available (max 8 total: slots 0-3 and 5-8)
+                    int currentItemCount = countPlayerItems(bp);
+                    if (currentItemCount < 8) {
+                        ItemType itemType = getRandomItemType();
+                        if (bp.isBot()) {
+                            bp.getBotItems().add(itemType);
+                        } else {
+                            Player p = Bukkit.getPlayer(bp.getUuid());
+                            if (p != null) {
+                                givePlayerItem(p, itemType);
+                                if (center != null && visualEffects != null) {
+                                    p.playSound(p.getLocation(), Sound.ENTITY_ITEM_PICKUP, 0.5f, 1.0f);
+                                }
+                            }
+                        }
+                        gaveAny = true;
+                    }
+                }
+                
+                if (!gaveAny) {
+                    if (onComplete != null) onComplete.run();
+                    cancel();
+                    return;
+                }
+                
+                round++;
+            }
+        }.runTaskTimer(BuckshotRoulette.getInstance(), 0L, 10L);
     }
 
     private int countPlayerItems(BuckshotPlayer bp) {
@@ -308,6 +419,45 @@ public class BuckshotGame {
         }
     }
 
+    public int getItemModelData(ItemType type) {
+        if (type == null) return 0;
+        switch (type) {
+            case MAGNIFYING_GLASS: return MAGNIFYING_GLASS_MODEL_DATA;
+            case CIGARETTE: return CIGARETTE_MODEL_DATA;
+            case BEER: return BEER_MODEL_DATA;
+            case HANDCUFFS: return HANDCUFFS_MODEL_DATA;
+            case HANDSAW: return HANDSAW_MODEL_DATA;
+            case BURNER_PHONE: return BURNER_PHONE_MODEL_DATA;
+            case INVERTER: return INVERTER_MODEL_DATA;
+            case ADRENALINE: return ADRENALINE_MODEL_DATA;
+            case EXPIRED_MEDICINE: return EXPIRED_MEDICINE_MODEL_DATA;
+            default: return 0;
+        }
+    }
+
+    public List<ItemType> getStealableItems(BuckshotPlayer bp) {
+        List<ItemType> items = new ArrayList<>();
+        if (bp == null) return items;
+        if (bp.isBot()) {
+            items.addAll(bp.getBotItems());
+        } else {
+            Player p = Bukkit.getPlayer(bp.getUuid());
+            if (p != null) {
+                for (int slot = 0; slot < 9; slot++) {
+                    if (slot == 4) continue;
+                    ItemStack item = p.getInventory().getItem(slot);
+                    if (item != null && item.getType() != Material.AIR && item.hasItemMeta() && item.getItemMeta().hasCustomModelData()) {
+                        ItemType type = getItemTypeFromModelData(item.getItemMeta().getCustomModelData());
+                        if (type != null) {
+                            items.add(type);
+                        }
+                    }
+                }
+            }
+        }
+        return items;
+    }
+
     private void showPlayerItems(Player player) {
         List<String> items = new ArrayList<>();
         for (int slot = 0; slot < 9; slot++) {
@@ -360,13 +510,13 @@ public class BuckshotGame {
         for (BuckshotPlayer p : players) {
             p.clearKnownBullet();
         }
-        // Authentic Buckshot Roulette: bullet count scales per round
+        // Buckshot 2.0: bullet count scales per round
         int bulletCount;
         switch (currentRound) {
-            case 1: bulletCount = 2 + new Random().nextInt(3); break; // 2-4 bullets
-            case 2: bulletCount = 4 + new Random().nextInt(3); break; // 4-6 bullets
-            case 3: bulletCount = 4 + new Random().nextInt(5); break; // 4-8 bullets
-            default: bulletCount = 4 + new Random().nextInt(5); break;
+            case 1: bulletCount = 4 + new Random().nextInt(3); break; // 4-6 bullets
+            case 2: bulletCount = 6 + new Random().nextInt(3); break; // 6-8 bullets
+            case 3: bulletCount = 6 + new Random().nextInt(3); break; // 6-8 bullets
+            default: bulletCount = 6 + new Random().nextInt(3); break;
         }
         // At least 1 live, at least 1 blank
         int liveCount = 1 + new Random().nextInt(Math.max(1, bulletCount - 1));
@@ -378,6 +528,9 @@ public class BuckshotGame {
         }
         Collections.shuffle(bulletList);
         bullets.addAll(bulletList);
+        
+        initialLiveBullets = getLiveBulletCount();
+        initialBlankBullets = getBlankBulletCount();
 
         // Sound effect for loading
         for (BuckshotPlayer bp : players) {
@@ -433,11 +586,12 @@ public class BuckshotGame {
                 if (!bp.isBot()) {
                     Player p = Bukkit.getPlayer(bp.getUuid());
                     if (p != null) {
-                        // Teleport to arena position
+                        // Teleport to arena position and set gamemode
                         Location loc = getPlayerLocation(bp);
                         if (loc != null) {
                             p.teleport(loc);
                         }
+                        p.setGameMode(GameMode.SURVIVAL);
 
                         // Clear inventory and give shotgun + items
                         p.getInventory().clear();
@@ -452,15 +606,15 @@ public class BuckshotGame {
         }
 
         // Give items to all players BEFORE intro
-        distributeItemsToPlayers();
+        distributeItemsToPlayers(() -> {
+            // Make sure first turn lands on an alive player
+            // Adjust index so that when startTurn does NOT advance, we're on the right player
+            // We need to go back one step because advanceToNextAlivePlayer will move forward
+            currentTurnIndex = (currentTurnIndex - 1 + players.size()) % players.size();
 
-        // Make sure first turn lands on an alive player
-        // Adjust index so that when startTurn does NOT advance, we're on the right player
-        // We need to go back one step because advanceToNextAlivePlayer will move forward
-        currentTurnIndex = (currentTurnIndex - 1 + players.size()) % players.size();
-
-        // DRAMATIC INTRO - Like the original game
-        playIntroSequence();
+            // DRAMATIC INTRO - Like the original game
+            playIntroSequence();
+        });
     }
 
     private void playIntroSequence() {
@@ -485,9 +639,13 @@ public class BuckshotGame {
             playDealerSound();
 
             Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
+                isReloading = false;
+                if (!gameActive) return;
+                
                 // Show bullet loading
-                broadcastToPlayers("§8[§c🔫§8] §7Memuat: §c" + getLiveBulletCount() + " LIVE §f| §a" + getBlankBulletCount() + " BLANK");
+                broadcastToPlayers("§8[§c🔫§8] §7Memuat peluru baru.");
                 playPumpActionSound();
+                BuckshotScoreboard.updateScoreboard(this);
 
                 Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
                     // Rules
@@ -536,8 +694,6 @@ public class BuckshotGame {
         }
     }
 
-
-
     private String getItemIcon(ItemType item) {
         switch (item) {
             case MAGNIFYING_GLASS: return "🔍";
@@ -571,8 +727,8 @@ public class BuckshotGame {
     private void startTurn() {
         if (!gameActive) return;
 
-        // Do NOT advance here — advanceTurn() already does it before calling startTurn().
-        // advanceToNextAlivePlayer(); // REMOVED: was causing double-advance
+        // Unlock actions for the new turn
+        actionLocked = false;
 
         if (getAlivePlayers().size() <= 1) {
             endGame();
@@ -586,18 +742,61 @@ public class BuckshotGame {
         }
 
         BuckshotPlayer currentBuckshotPlayer = players.get(currentTurnIndex);
-        
+
+        // Play turn start sound
+        if (audioManager != null && !currentBuckshotPlayer.isBot()) {
+            Player p = Bukkit.getPlayer(currentBuckshotPlayer.getUuid());
+            if (p != null) {
+                audioManager.playTurnStartSound(p);
+            }
+        }
+
         // Notify all players about the turn
         broadcastToPlayers("");
-        broadcastToPlayers("§8[§e⏳§8] §e§lGiliran: §f" + currentBuckshotPlayer.getName() + " §8| §c" + getLiveBulletCount() + " Live §8/ §a" + getBlankBulletCount() + " Blank");
+        broadcastToPlayers("§8[§e⏳§8] §e§lGiliran: §f" + currentBuckshotPlayer.getName());
+        BuckshotScoreboard.updateScoreboard(this);
+
+        // Force everyone else to look at the current player
+        if (visualEffects != null) {
+            Player currentBukkit = currentBuckshotPlayer.isBot() ? null : Bukkit.getPlayer(currentBuckshotPlayer.getUuid());
+            if (currentBukkit != null) {
+                for (BuckshotPlayer bp : getAlivePlayers()) {
+                    if (bp != currentBuckshotPlayer && !bp.isBot()) {
+                        Player p = Bukkit.getPlayer(bp.getUuid());
+                        if (p != null) {
+                            visualEffects.smoothLook(p, currentBukkit.getLocation());
+                        }
+                    }
+                }
+            }
+        }
 
         // Show HP status
         showHealthStatus();
+
+        // Send danger indicator to all players
+        com.buckshot.utils.ActionBarManager.broadcastDangerToAll(
+            getOnlinePlayers(),
+            getLiveBulletCount(),
+            getLiveBulletCount() + getBlankBulletCount()
+        );
 
         // Update arena display
         if (arenaBuilder != null) {
             arenaBuilder.updateArenaDisplay(gameId, getLiveBulletCount(), getBlankBulletCount(),
                 currentBuckshotPlayer.getName(), getAlivePlayers().size());
+        }
+
+        // Send tactical hints for current player
+        if (tacticalHints != null && !currentBuckshotPlayer.isBot()) {
+            Player p = Bukkit.getPlayer(currentBuckshotPlayer.getUuid());
+            if (p != null) {
+                tacticalHints.onTurnStart(p, this);
+                tacticalHints.onHighLiveBullets(p, this);
+                if (currentBuckshotPlayer.hasSaw()) {
+                    tacticalHints.onPlayerHasSaw(p, this);
+                }
+            }
         }
 
         if (currentBuckshotPlayer.isBot()) {
@@ -615,17 +814,22 @@ public class BuckshotGame {
             return;
         }
 
+        // Start heartbeat for low HP players
+        if (audioManager != null && currentBuckshotPlayer.getHp() <= currentBuckshotPlayer.getMaxHp() * 0.5) {
+            audioManager.startHeartbeat(currentBukkit, currentBuckshotPlayer.getHp(), currentBuckshotPlayer.getMaxHp());
+        }
+
         // CRITICAL FIX: Ensure shotgun is in slot 4 AND refresh it every turn
         // This fixes the issue where shotgun disappears after using items
         // First, clear any existing shotguns in inventory to prevent duplicates
         for (int i = 0; i < currentBukkit.getInventory().getSize(); i++) {
             org.bukkit.inventory.ItemStack invItem = currentBukkit.getInventory().getItem(i);
-            if (invItem != null && invItem.hasItemMeta() && invItem.getItemMeta().hasCustomModelData() && 
+            if (invItem != null && invItem.hasItemMeta() && invItem.getItemMeta().hasCustomModelData() &&
                 invItem.getItemMeta().getCustomModelData() == SHOTGUN_MODEL_DATA) {
                 currentBukkit.getInventory().setItem(i, null);
             }
         }
-        
+
         ItemStack shotgun = createShotgunItem();
         currentBukkit.getInventory().setItem(4, shotgun);
 
@@ -643,6 +847,11 @@ public class BuckshotGame {
             if (p != null && !p.equals(currentBukkit)) {
                 p.sendTitle("§cGiliran: " + currentBukkit.getName(), "§7Tunggu...", 10, 30, 10);
             }
+        }
+
+        // Play dramatic music sequence for current player
+        if (audioManager != null) {
+            audioManager.playDramaticMusicSequence(currentBukkit);
         }
 
         startTurnTimer();
@@ -700,13 +909,24 @@ public class BuckshotGame {
                     return;
                 }
 
-                Player current = Bukkit.getPlayer(currentPlayer().getUuid());
+                BuckshotPlayer currentBp = currentPlayer();
+                if (currentBp == null) {
+                    cancel();
+                    return;
+                }
+
+                Player current = Bukkit.getPlayer(currentBp.getUuid());
                 turnTimeLeft--;
 
                 // Warning at 10 seconds
                 if (turnTimeLeft == 10 && current != null) {
                     current.sendMessage("§c⚠ 10 detik tersisa!");
-                    current.playSound(current.getLocation(), Sound.BLOCK_NOTE_BLOCK_BASS, 0.5f, 1.0f);
+                    if (audioManager != null) {
+                        audioManager.playWarningSound(current);
+                    }
+                    if (tacticalHints != null) {
+                        tacticalHints.onTurnTimeoutWarning(current, 10);
+                    }
                 }
 
                 // Update time every 15 seconds
@@ -714,12 +934,19 @@ public class BuckshotGame {
                     current.sendMessage("§e⏱️ Sisa waktu: §c" + turnTimeLeft + " detik");
                 }
 
+                // Play countdown tick sounds
+                if (audioManager != null && (turnTimeLeft == 10 || turnTimeLeft == 5 || turnTimeLeft == 3 || turnTimeLeft == 2 || turnTimeLeft == 1)) {
+                    audioManager.playCountdownTick(current, turnTimeLeft);
+                }
+
                 if (turnTimeLeft <= 0) {
                     if (current != null) {
                         current.sendMessage("§c⏰ Waktu habis! §7Menembak diri sendiri...");
-                        playPumpActionSound();
-                        shootSelf(current);
+                        if (audioManager != null) {
+                            audioManager.playPumpActionSound(current);
+                        }
                     }
+                    shootSelf(currentBp);
                     cancel();
                 }
             }
@@ -728,16 +955,25 @@ public class BuckshotGame {
     }
 
     public boolean isPlayerTurn(Player player) {
-        if (currentTurnIndex >= players.size()) return false;
+        if (currentTurnIndex < 0 || currentTurnIndex >= players.size()) return false;
         return players.get(currentTurnIndex).getUuid().equals(player.getUniqueId());
     }
 
     public BuckshotPlayer currentPlayer() {
-        if (currentTurnIndex >= players.size()) return null;
+        if (currentTurnIndex < 0 || currentTurnIndex >= players.size()) {
+            // Try to find a valid player
+            for (int i = 0; i < players.size(); i++) {
+                BuckshotPlayer bp = players.get(i);
+                if (bp != null && bp.getHp() > 0) {
+                    currentTurnIndex = i;
+                    return bp;
+                }
+            }
+            return null;
+        }
         return players.get(currentTurnIndex);
     }
 
-    // ========== SHOOT SELF ==========
     // ========== SHOOT SELF ==========
     public void shootSelf(Player shooter) {
         BuckshotPlayer bp = getBuckshotPlayer(shooter.getUniqueId());
@@ -747,11 +983,16 @@ public class BuckshotGame {
     }
 
     public void shootSelf(BuckshotPlayer shooter) {
-        if (!gameActive || !currentPlayer().getUuid().equals(shooter.getUuid())) return;
-
+        if (!gameActive || actionLocked) return;
+        actionLocked = true; // Lock actions while processing shot
         stopTurnTimer();
 
         broadcastToPlayers("§8[§c🔫§8] §c" + shooter.getName() + " §7MENEMBAK DIRI SENDIRI...");
+
+        // Play pump action sound
+        if (audioManager != null) {
+            audioManager.playPumpActionSound(getPlayerLocation(shooter));
+        }
 
         Boolean bullet = bullets.pollFirst();
         for (BuckshotPlayer p : players) {
@@ -762,19 +1003,44 @@ public class BuckshotGame {
         if (bullet == null) {
             // Shotgun empty - dramatic reload (reloadBullets handles next turn)
             broadcastToPlayers("§8[§e💨§8] §7CLICK! Shotgun kosong...");
-            playEmptyClickSound(shooter);
+            if (audioManager != null) {
+                audioManager.playEmptyClickSound(getPlayerLocation(shooter));
+            }
             reloadBullets();
             return; // reloadBullets() will call startTurn() after delay
         }
 
-        playShotgunFireSound(bullet);
+        // Play gunshot effects
+        if (audioManager != null) {
+            audioManager.playGunshot(getPlayerLocation(shooter), bullet);
+        }
+        if (visualEffects != null) {
+            if (!shooter.isBot()) {
+                Player p = Bukkit.getPlayer(shooter.getUuid());
+                if (p != null) {
+                    if (bullet != null && bullet) {
+                        visualEffects.playMuzzleFlash(p);
+                        visualEffects.playShellCasingEjection(p);
+                    }
+                }
+            }
+        }
 
         if (bullet) {
             // LIVE BULLET - Take damage
             int damage = shooter.hasSaw() ? 2 : 1;
             shooter.damage(damage);
             syncPlayerHealth(shooter);
-            playLiveEffects(shooter);
+            playLiveEffects(shooter, shooter);
+
+            // Screen shake for live bullet
+            if (!shooter.isBot()) {
+                Player p = Bukkit.getPlayer(shooter.getUuid());
+                if (p != null && visualEffects != null) {
+                    visualEffects.playScreenShake(p, 15, 0.3);
+                    visualEffects.playDamageBlindness(p);
+                }
+            }
 
             String damageMsg = damage > 1 ? " §c(x" + damage + " DMG)" : "";
             broadcastToPlayers("§8[§4💥§8] §4LIVE! §c" + shooter.getName() + " §7-" + damage + " HP" + damageMsg);
@@ -782,17 +1048,27 @@ public class BuckshotGame {
             // Consume saw after use
             clearPlayerSaw(shooter);
 
+            // Check for tactical hints
+            if (tacticalHints != null && !shooter.isBot()) {
+                Player p = Bukkit.getPlayer(shooter.getUuid());
+                if (p != null) {
+                    tacticalHints.onNearDeath(p, this);
+                }
+            }
+
             broadcastHealthStatus();
 
             if (shooter.isDead()) {
                 handleDeath(shooter);
             } else {
                 // Live bullet = turn passes to next player
-                advanceTurn();
+                Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
+                    if (gameActive) advanceTurn();
+                }, 40L);
             }
         } else {
             // BLANK BULLET - Lucky!
-            playBlankEffects(shooter);
+            playBlankEffects(shooter, shooter);
             broadcastToPlayers("§8[§a✅§8] §aBLANK! §7" + shooter.getName() + " aman! Giliran lagi!");
 
             // Consume saw even on blank
@@ -802,7 +1078,9 @@ public class BuckshotGame {
 
             // Blank = SAME player gets another turn (don't advance!)
             // Just restart the turn for the current player
-            startTurn();
+            Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
+                if (gameActive) startTurn();
+            }, 40L);
         }
     }
 
@@ -834,11 +1112,16 @@ public class BuckshotGame {
     }
 
     public void shootTarget(BuckshotPlayer shooter, BuckshotPlayer target) {
-        if (!gameActive || !currentPlayer().getUuid().equals(shooter.getUuid())) return;
-
+        if (!gameActive || actionLocked) return;
+        actionLocked = true; // Lock actions while processing shot
         stopTurnTimer();
 
         broadcastToPlayers("§8[§c🔫§8] §c" + shooter.getName() + " §7MENEMBAK §c" + target.getName() + "§7!");
+
+        // Play pump action sound
+        if (audioManager != null) {
+            audioManager.playPumpActionSound(getPlayerLocation(shooter));
+        }
 
         Boolean bullet = bullets.pollFirst();
         for (BuckshotPlayer p : players) {
@@ -846,14 +1129,49 @@ public class BuckshotGame {
         } // Reset knowledge
         onBulletRemoved();
 
+        // Visuals for 2.0 (Look at target and Recoil)
+        if (visualEffects != null && !shooter.isBot()) {
+            Player p = Bukkit.getPlayer(shooter.getUuid());
+            if (p != null) {
+                if (!target.isBot()) {
+                    Player targetBukkit = Bukkit.getPlayer(target.getUuid());
+                    if (targetBukkit != null) {
+                        visualEffects.smoothLook(p, targetBukkit.getLocation());
+                    }
+                }
+                // Quick recoil kick if firing a live bullet
+                if (bullet != null && bullet) {
+                    Location recoiled = p.getLocation();
+                    recoiled.setPitch(recoiled.getPitch() - 15f);
+                    p.teleport(recoiled);
+                }
+            }
+        }
+
         if (bullet == null) {
             broadcastToPlayers("§8[§e💨§8] §7CLICK! Shotgun kosong...");
-            playEmptyClickSound(shooter);
+            if (audioManager != null) {
+                audioManager.playEmptyClickSound(getPlayerLocation(shooter));
+            }
             reloadBullets();
             return; // reloadBullets() handles next turn
         }
 
-        playShotgunFireSound(bullet);
+        // Play gunshot effects
+        if (audioManager != null) {
+            audioManager.playGunshot(getPlayerLocation(shooter), bullet);
+        }
+        if (visualEffects != null) {
+            if (!shooter.isBot()) {
+                Player p = Bukkit.getPlayer(shooter.getUuid());
+                if (p != null) {
+                    if (bullet != null && bullet) {
+                        visualEffects.playMuzzleFlash(p);
+                        visualEffects.playShellCasingEjection(p);
+                    }
+                }
+            }
+        }
 
         int damageMultiplier = shooter.hasSaw() ? 2 : 1;
 
@@ -861,7 +1179,17 @@ public class BuckshotGame {
             // LIVE - damage target
             target.damage(damageMultiplier);
             syncPlayerHealth(target);
-            playLiveEffects(target);
+            playLiveEffects(shooter, target);
+
+            // Screen shake for target
+            if (!target.isBot()) {
+                Player p = Bukkit.getPlayer(target.getUuid());
+                if (p != null && visualEffects != null) {
+                    visualEffects.playScreenShake(p, 20, 0.4);
+                    visualEffects.playBloodSplatter(p, 40);
+                    visualEffects.playDamageBlindness(p);
+                }
+            }
 
             String damageMsg = damageMultiplier > 1 ? " §c(x" + damageMultiplier + " DMG)" : "";
             broadcastToPlayers("§8[§4💥§8] §4LIVE! §c" + target.getName() + " §7-" + damageMultiplier + " HP" + damageMsg);
@@ -869,17 +1197,27 @@ public class BuckshotGame {
             // Consume saw
             clearPlayerSaw(shooter);
 
+            // Check for tactical hints
+            if (tacticalHints != null && !target.isBot()) {
+                Player p = Bukkit.getPlayer(target.getUuid());
+                if (p != null) {
+                    tacticalHints.onNearDeath(p, this);
+                }
+            }
+
             broadcastHealthStatus();
 
             if (target.isDead()) {
                 handleDeath(target);
             } else if (gameActive) {
                 // Shooting others = turn always passes (live or blank)
-                advanceTurn();
+                Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
+                    if (gameActive) advanceTurn();
+                }, 40L);
             }
         } else {
             // BLANK - target safe but shooter loses turn
-            playBlankEffects(target);
+            playBlankEffects(shooter, target);
             broadcastToPlayers("§8[§a✅§8] §aBLANK! §7" + target.getName() + " aman!");
 
             // Consume saw even on blank
@@ -888,7 +1226,9 @@ public class BuckshotGame {
             broadcastHealthStatus();
 
             if (gameActive) {
-                advanceTurn();
+                Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
+                    if (gameActive) advanceTurn();
+                }, 40L);
             }
         }
     }
@@ -904,6 +1244,7 @@ public class BuckshotGame {
     }
 
     public boolean useMagnifyingGlass(BuckshotPlayer bp) {
+        if (actionLocked) return false;
         if (bullets.isEmpty()) {
             if (!bp.isBot()) {
                 Player p = Bukkit.getPlayer(bp.getUuid());
@@ -916,10 +1257,20 @@ public class BuckshotGame {
         if (nextBullet == null) return false;
 
         broadcastToPlayers("§8[§e🔍§8] §e" + bp.getName() + " §7menggunakan Kaca Pembesar");
-        
+
         Location loc = getPlayerLocation(bp);
         if (loc != null && loc.getWorld() != null) {
             loc.getWorld().playSound(loc, Sound.BLOCK_RESPAWN_ANCHOR_CHARGE, 1.0f, 1.5f);
+
+            // Enhanced visual effect
+            if (visualEffects != null) {
+                if (!bp.isBot()) {
+                    Player p = Bukkit.getPlayer(bp.getUuid());
+                    if (p != null) {
+                        visualEffects.playMagnifyingGlassEffect(p, nextBullet);
+                    }
+                }
+            }
         }
 
         if (bp.isBot()) {
@@ -927,13 +1278,21 @@ public class BuckshotGame {
         } else {
             Player p = Bukkit.getPlayer(bp.getUuid());
             if (p != null) {
+                bp.setProcessingItem(true);
                 Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
+                    bp.setProcessingItem(false);
+                    if (!gameActive || !isPlayerInGame(bp.getUuid())) return;
                     String bulletType = nextBullet ?
                         "§4🔴 LIVE! (§cPeluru ini akan membunuh!)" :
                         "§2🟢 BLANK! (§aKamu aman!)";
                     p.sendMessage("");
                     p.sendMessage("§7Peluru berikutnya adalah: " + bulletType);
                     p.playSound(p.getLocation(), Sound.BLOCK_BEACON_ACTIVATE, 0.5f, 1.5f);
+
+                    // Tactical hint
+                    if (tacticalHints != null) {
+                        tacticalHints.onMagnifyingGlassResult(p, nextBullet);
+                    }
                 }, 30L);
             }
         }
@@ -946,6 +1305,7 @@ public class BuckshotGame {
     }
 
     public boolean useCigarette(BuckshotPlayer bp) {
+        if (actionLocked) return false;
         int maxHp = bp.getMaxHp();
         if (bp.getHp() >= maxHp) {
             if (!bp.isBot()) {
@@ -958,11 +1318,29 @@ public class BuckshotGame {
         bp.heal(1);
         syncPlayerHealth(bp);
         broadcastToPlayers("§8[§a🚬§8] §e" + bp.getName() + " §7menggunakan Rokok (+1 HP)");
-        
+
         Location loc = getPlayerLocation(bp);
         if (loc != null && loc.getWorld() != null) {
             loc.getWorld().playSound(loc, Sound.ENTITY_GENERIC_BURN, 1.0f, 1.0f);
             loc.getWorld().spawnParticle(Particle.CLOUD, loc.clone().add(0, 0.5, 0), 20, 0.3, 0.5, 0.3, 0.02);
+
+            // Enhanced visual effect
+            if (visualEffects != null) {
+                if (!bp.isBot()) {
+                    Player p = Bukkit.getPlayer(bp.getUuid());
+                    if (p != null) {
+                        visualEffects.playCigaretteEffect(p);
+                    }
+                }
+            }
+
+            // Audio feedback
+            if (audioManager != null && !bp.isBot()) {
+                Player p = Bukkit.getPlayer(bp.getUuid());
+                if (p != null) {
+                    audioManager.playItemUseSound(p, "CIGARETTE");
+                }
+            }
         }
         return true;
     }
@@ -973,6 +1351,7 @@ public class BuckshotGame {
     }
 
     public boolean useBeer(BuckshotPlayer bp) {
+        if (actionLocked) return false;
         if (bullets.isEmpty()) {
             if (!bp.isBot()) {
                 Player p = Bukkit.getPlayer(bp.getUuid());
@@ -982,13 +1361,16 @@ public class BuckshotGame {
         }
 
         Boolean ejectedBullet = bullets.pollFirst();
+        BuckshotScoreboard.updateScoreboard(this);
+        
+        String bulletType = ejectedBullet ? "§cLIVE" : "§aBLANK";
+
         for (BuckshotPlayer p : players) {
             p.setKnownNextBullet(null);
         } // Reset bot knowledge
         onBulletRemoved();
 
         if (ejectedBullet == null) return false;
-        String bulletType = ejectedBullet ? "§4🔴 LIVE!" : "§2🟢 BLANK!";
 
         broadcastToPlayers("§8[§6🍺§8] §e" + bp.getName() + " §7membuang peluru: " + bulletType);
 
@@ -996,6 +1378,32 @@ public class BuckshotGame {
         if (loc != null && loc.getWorld() != null) {
             loc.getWorld().playSound(loc, Sound.ENTITY_GENERIC_DRINK, 1.0f, 0.8f);
             loc.getWorld().spawnParticle(Particle.BUBBLE, loc.clone().add(0, 0.5, 0), 15, 0.3, 0.3, 0.3, 0.05);
+
+            // Enhanced visual effect
+            if (visualEffects != null) {
+                if (!bp.isBot()) {
+                    Player p = Bukkit.getPlayer(bp.getUuid());
+                    if (p != null) {
+                        visualEffects.playBeerEffect(p, ejectedBullet);
+                    }
+                }
+            }
+
+            // Audio feedback
+            if (audioManager != null && !bp.isBot()) {
+                Player p = Bukkit.getPlayer(bp.getUuid());
+                if (p != null) {
+                    audioManager.playItemUseSound(p, "BEER");
+                }
+            }
+
+            // Tactical hint
+            if (tacticalHints != null && !bp.isBot()) {
+                Player p = Bukkit.getPlayer(bp.getUuid());
+                if (p != null) {
+                    tacticalHints.onBeerUsed(p, ejectedBullet);
+                }
+            }
         }
 
         playPumpActionSound();
@@ -1012,6 +1420,7 @@ public class BuckshotGame {
     }
 
     public boolean useHandsaw(BuckshotPlayer bp) {
+        if (actionLocked) return false;
         if (bp.hasSaw()) {
             if (!bp.isBot()) {
                 Player p = Bukkit.getPlayer(bp.getUuid());
@@ -1022,11 +1431,37 @@ public class BuckshotGame {
 
         bp.setHasSaw(true);
         broadcastToPlayers("§8[§c🪚§8] §e" + bp.getName() + " §7menggunakan Gergaji");
-        
+
         Location loc = getPlayerLocation(bp);
         if (loc != null && loc.getWorld() != null) {
             loc.getWorld().playSound(loc, Sound.BLOCK_ANVIL_USE, 1.0f, 0.8f);
             loc.getWorld().spawnParticle(Particle.WITCH, loc.clone().add(0, 0.5, 0), 25, 0.5, 0.5, 0.5, 0.1);
+
+            // Enhanced visual effect
+            if (visualEffects != null) {
+                if (!bp.isBot()) {
+                    Player p = Bukkit.getPlayer(bp.getUuid());
+                    if (p != null) {
+                        visualEffects.playHandsawEffect(p);
+                    }
+                }
+            }
+
+            // Audio feedback
+            if (audioManager != null && !bp.isBot()) {
+                Player p = Bukkit.getPlayer(bp.getUuid());
+                if (p != null) {
+                    audioManager.playItemUseSound(p, "HANDSAW");
+                }
+            }
+
+            // Tactical hint
+            if (tacticalHints != null && !bp.isBot()) {
+                Player p = Bukkit.getPlayer(bp.getUuid());
+                if (p != null) {
+                    tacticalHints.onPlayerHasSaw(p, this);
+                }
+            }
         }
         return true;
     }
@@ -1037,6 +1472,7 @@ public class BuckshotGame {
     }
 
     public boolean useBurnerPhone(BuckshotPlayer bp) {
+        if (actionLocked) return false;
         if (bullets.isEmpty()) {
             if (!bp.isBot()) {
                 Player p = Bukkit.getPlayer(bp.getUuid());
@@ -1057,10 +1493,28 @@ public class BuckshotGame {
         Boolean randomBullet = bulletList.get(randomIndex);
 
         broadcastToPlayers("§8[§b📱§8] §e" + bp.getName() + " §7menggunakan HP Tersembunyi");
-        
+
         Location loc = getPlayerLocation(bp);
         if (loc != null && loc.getWorld() != null) {
             loc.getWorld().playSound(loc, Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, 1.5f);
+
+            // Enhanced visual effect
+            if (visualEffects != null) {
+                if (!bp.isBot()) {
+                    Player p = Bukkit.getPlayer(bp.getUuid());
+                    if (p != null) {
+                        visualEffects.playBurnerPhoneEffect(p);
+                    }
+                }
+            }
+
+            // Audio feedback
+            if (audioManager != null && !bp.isBot()) {
+                Player p = Bukkit.getPlayer(bp.getUuid());
+                if (p != null) {
+                    audioManager.playItemUseSound(p, "BURNER_PHONE");
+                }
+            }
         }
 
         if (bp.isBot()) {
@@ -1069,13 +1523,21 @@ public class BuckshotGame {
         } else {
             Player p = Bukkit.getPlayer(bp.getUuid());
             if (p != null) {
+                bp.setProcessingItem(true);
                 Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
+                    bp.setProcessingItem(false);
+                    if (!gameActive || !isPlayerInGame(bp.getUuid())) return;
                     String bulletType = randomBullet ?
                         "§4🔴 LIVE! (§cDi posisi #" + (randomIndex + 1) + "!)" :
                         "§2🟢 BLANK! (§aDi posisi #" + (randomIndex + 1) + "!)";
                     p.sendMessage("");
                     p.sendMessage("§b📱 Pesan: §f\"" + bulletType + "\"");
                     p.sendMessage("§7(Ini peluru di posisi §e#" + (randomIndex + 1) + " §7dari §e" + bullets.size() + "§7)");
+
+                    // Tactical hint
+                    if (tacticalHints != null) {
+                        tacticalHints.onBurnerPhoneResult(p, randomIndex + 1, randomBullet);
+                    }
                 }, 20L);
             }
         }
@@ -1088,6 +1550,7 @@ public class BuckshotGame {
     }
 
     public boolean useInverter(BuckshotPlayer bp) {
+        if (actionLocked) return false;
         if (bullets.isEmpty()) {
             if (!bp.isBot()) {
                 Player p = Bukkit.getPlayer(bp.getUuid());
@@ -1099,6 +1562,7 @@ public class BuckshotGame {
         boolean currentBullet = bullets.removeFirst();
         boolean invertedBullet = !currentBullet;
         bullets.addFirst(invertedBullet);
+        BuckshotScoreboard.updateScoreboard(this);
 
         for (BuckshotPlayer p : players) {
             if (p.getKnownNextBullet() != null) {
@@ -1112,19 +1576,57 @@ public class BuckshotGame {
         if (loc != null && loc.getWorld() != null) {
             loc.getWorld().playSound(loc, Sound.BLOCK_BEACON_DEACTIVATE, 1.0f, 1.0f);
             loc.getWorld().spawnParticle(Particle.WITCH, loc.clone().add(0, 0.5, 0), 20, 0.4, 0.4, 0.4, 0.05);
+
+            // Enhanced visual effect
+            if (visualEffects != null) {
+                if (!bp.isBot()) {
+                    Player p = Bukkit.getPlayer(bp.getUuid());
+                    if (p != null) {
+                        visualEffects.playInverterEffect(p);
+                    }
+                }
+            }
+
+            // Audio feedback
+            if (audioManager != null && !bp.isBot()) {
+                Player p = Bukkit.getPlayer(bp.getUuid());
+                if (p != null) {
+                    audioManager.playItemUseSound(p, "INVERTER");
+                }
+            }
+
+            // Tactical hint
+            if (tacticalHints != null && !bp.isBot()) {
+                Player p = Bukkit.getPlayer(bp.getUuid());
+                if (p != null) {
+                    tacticalHints.onInverterUsed(p, currentBullet);
+                }
+            }
         }
         return true;
     }
 
     public boolean useAdrenaline(BuckshotPlayer bp) {
+        if (actionLocked) return false;
         if (!bp.isBot()) {
             Player p = Bukkit.getPlayer(bp.getUuid());
-            if (p != null) return useAdrenaline(p);
+            if (p != null) {
+                // Enhanced visual effect
+                if (visualEffects != null) {
+                    visualEffects.playAdrenalineEffect(p);
+                }
+                // Audio feedback
+                if (audioManager != null) {
+                    audioManager.playItemUseSound(p, "ADRENALINE");
+                }
+                return useAdrenaline(p);
+            }
         }
         return false;
     }
 
     public boolean useAdrenaline(Player player) {
+        if (actionLocked) return false;
         List<BuckshotPlayer> targets = getAlivePlayers().stream()
             .filter(bp -> !bp.getUuid().equals(player.getUniqueId()))
             .collect(Collectors.toList());
@@ -1161,14 +1663,26 @@ public class BuckshotGame {
     }
 
     public boolean useExpiredMedicine(BuckshotPlayer bp) {
+        if (actionLocked) return false;
         broadcastToPlayers("§8[§5💊§8] §e" + bp.getName() + " §7meminum Obat Kadaluarsa...");
-        
+
         Location loc = getPlayerLocation(bp);
         if (loc != null && loc.getWorld() != null) {
             loc.getWorld().playSound(loc, Sound.ENTITY_ZOMBIE_INFECT, 0.5f, 1.0f);
+
+            // Audio feedback
+            if (audioManager != null && !bp.isBot()) {
+                Player p = Bukkit.getPlayer(bp.getUuid());
+                if (p != null) {
+                    audioManager.playItemUseSound(p, "EXPIRED_MEDICINE");
+                }
+            }
         }
 
+        bp.setProcessingItem(true);
         Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
+            bp.setProcessingItem(false);
+            if (!gameActive || !isPlayerInGame(bp.getUuid())) return;
             Random rand = new Random();
             if (rand.nextBoolean()) {
                 bp.heal(2); // Authentic: +2 HP on success
@@ -1177,6 +1691,16 @@ public class BuckshotGame {
                 if (loc != null) {
                     loc.getWorld().spawnParticle(Particle.HAPPY_VILLAGER, loc.clone().add(0, 0.5, 0), 15, 0.5, 0.5, 0.5, 0.1);
                 }
+
+                // Enhanced visual effect for success
+                if (visualEffects != null) {
+                    if (!bp.isBot()) {
+                        Player p = Bukkit.getPlayer(bp.getUuid());
+                        if (p != null) {
+                            visualEffects.playExpiredMedicineEffect(p, true);
+                        }
+                    }
+                }
             } else {
                 bp.damage(1);
                 syncPlayerHealth(bp);
@@ -1184,6 +1708,16 @@ public class BuckshotGame {
                 if (loc != null) {
                     loc.getWorld().playSound(loc, Sound.ENTITY_WITCH_HURT, 1.0f, 1.0f);
                     loc.getWorld().spawnParticle(Particle.ITEM_SNOWBALL, loc.clone().add(0, 0.5, 0), 10, 0.3, 0.3, 0.3, 0.1);
+                }
+
+                // Enhanced visual effect for failure
+                if (visualEffects != null) {
+                    if (!bp.isBot()) {
+                        Player p = Bukkit.getPlayer(bp.getUuid());
+                        if (p != null) {
+                            visualEffects.playExpiredMedicineEffect(p, false);
+                        }
+                    }
                 }
 
                 if (bp.isDead()) {
@@ -1204,6 +1738,7 @@ public class BuckshotGame {
     }
 
     public boolean useHandcuffs(BuckshotPlayer bp, BuckshotPlayer targetBp) {
+        if (actionLocked) return false;
         if (targetBp.isHandcuffed()) {
             if (!bp.isBot()) {
                 Player p = Bukkit.getPlayer(bp.getUuid());
@@ -1224,6 +1759,33 @@ public class BuckshotGame {
         }
         if (loc != null && loc.getWorld() != null) {
             loc.getWorld().playSound(loc, Sound.BLOCK_CHAIN_PLACE, 1.0f, 1.0f);
+        }
+
+        // Enhanced visual effect
+        if (visualEffects != null && !targetBp.isBot()) {
+            Player targetPlayer = Bukkit.getPlayer(targetBp.getUuid());
+            if (targetPlayer != null && !bp.isBot()) {
+                Player bpPlayer = Bukkit.getPlayer(bp.getUuid());
+                if (bpPlayer != null) {
+                    visualEffects.playHandcuffEffect(bpPlayer, targetPlayer);
+                }
+            }
+        }
+
+        // Audio feedback
+        if (audioManager != null && !bp.isBot()) {
+            Player p = Bukkit.getPlayer(bp.getUuid());
+            if (p != null) {
+                audioManager.playItemUseSound(p, "HANDCUFFS");
+            }
+        }
+
+        // Tactical hint for handcuffed player
+        if (tacticalHints != null && !targetBp.isBot()) {
+            Player p = Bukkit.getPlayer(targetBp.getUuid());
+            if (p != null) {
+                tacticalHints.onHandcuffed(p);
+            }
         }
 
         // Handcuffs are consumed by the caller (InteractListener/GUIListener/Bot)
@@ -1275,13 +1837,13 @@ public class BuckshotGame {
         }
     }
 
-    private void runBotTurn(BuckshotPlayer bot) {
+    public void runBotTurn(BuckshotPlayer bot) {
         if (!gameActive || !currentPlayer().getUuid().equals(bot.getUuid())) return;
 
         broadcastToPlayers("");
         broadcastToPlayers("§e🤖 " + bot.getName() + " sedang memikirkan langkah...");
 
-        // Start the decision cycle
+        // Start the decision cycle with enhanced AI
         new org.bukkit.scheduler.BukkitRunnable() {
             @Override
             public void run() {
@@ -1290,15 +1852,33 @@ public class BuckshotGame {
                     return;
                 }
 
-                // 1. Check health and try to heal
-                if (bot.getHp() < bot.getMaxHp()) {
+                // Calculate game state for decision making
+                int myHp = bot.getHp();
+                int myMaxHp = bot.getMaxHp();
+                int liveBullets = getLiveBulletCount();
+                int blankBullets = getBlankBulletCount();
+                int totalBullets = bullets.size();
+                double liveRatio = totalBullets > 0 ? (double) liveBullets / totalBullets : 0;
+                int alivePlayers = getAlivePlayers().size();
+
+                // Priority 1: SURVIVAL - Check health and try to heal
+                if (myHp < myMaxHp) {
+                    // Safe healing (Cigarette) has highest priority
                     if (bot.getBotItems().contains(ItemType.CIGARETTE)) {
                         bot.getBotItems().remove(ItemType.CIGARETTE);
                         useCigarette(bot);
                         scheduleNext(bot, this);
                         return;
                     }
-                    if (bot.getHp() == 1 && bot.getBotItems().contains(ItemType.EXPIRED_MEDICINE)) {
+                    // Expired Medicine is safe if HP > 1, because a failure (-1 HP) won't eliminate the bot
+                    if (myHp > 1 && myHp <= myMaxHp - 2 && bot.getBotItems().contains(ItemType.EXPIRED_MEDICINE)) {
+                        bot.getBotItems().remove(ItemType.EXPIRED_MEDICINE);
+                        useExpiredMedicine(bot);
+                        scheduleNext(bot, this);
+                        return;
+                    }
+                    // Desperate healing: at 1 HP and no cigarette, try expired medicine
+                    if (myHp == 1 && bot.getBotItems().contains(ItemType.EXPIRED_MEDICINE)) {
                         bot.getBotItems().remove(ItemType.EXPIRED_MEDICINE);
                         useExpiredMedicine(bot);
                         scheduleNext(bot, this);
@@ -1306,16 +1886,28 @@ public class BuckshotGame {
                     }
                 }
 
-                // 2. Use utility items to gain information
                 Boolean nextKnown = isNextBulletKnown(bot);
-                if (nextKnown == null) {
-                    if (bot.getBotItems().contains(ItemType.MAGNIFYING_GLASS)) {
-                        bot.getBotItems().remove(ItemType.MAGNIFYING_GLASS);
-                        useMagnifyingGlass(bot);
-                        scheduleNext(bot, this);
-                        return;
+
+                // Priority 1.5: ADRENALINE STEAL - If bot has Adrenaline, steal a strategic item
+                if (tryBotAdrenaline(bot, nextKnown, myHp, myMaxHp, liveRatio, liveBullets, blankBullets)) {
+                    scheduleNext(bot, this);
+                    return;
+                }
+
+                // Priority 2: INTELLIGENCE - Gather information if we don't know the next bullet
+                if (nextKnown == null && bullets.size() > 1) {
+                    // High-value information gathering
+                    if (liveRatio > 0.6 || liveBullets >= 3) {
+                        // Dangerous situation - prioritize magnifying glass
+                        if (bot.getBotItems().contains(ItemType.MAGNIFYING_GLASS)) {
+                            bot.getBotItems().remove(ItemType.MAGNIFYING_GLASS);
+                            useMagnifyingGlass(bot);
+                            scheduleNext(bot, this);
+                            return;
+                        }
                     }
-                    if (bullets.size() > 1 && bot.getBotItems().contains(ItemType.BURNER_PHONE)) {
+                    // Use burner phone for strategic info
+                    if (bullets.size() > 2 && bot.getBotItems().contains(ItemType.BURNER_PHONE)) {
                         bot.getBotItems().remove(ItemType.BURNER_PHONE);
                         useBurnerPhone(bot);
                         scheduleNext(bot, this);
@@ -1323,11 +1915,89 @@ public class BuckshotGame {
                     }
                 }
 
-                // 3. Action modification based on known bullet
+                // Re-check bullet status after gathering info
                 nextKnown = isNextBulletKnown(bot);
+
+                // Priority 3: STRATEGIC ACTION - Based on known bullet
                 if (nextKnown != null) {
-                    if (nextKnown) { // LIVE
-                        // Use Handcuffs to secure next turn (auto-target next player)
+                    if (nextKnown) { // NEXT BULLET IS LIVE
+                        // Strategic options for live bullet
+
+                        // Option A: Use Inverter to turn live to blank (if we have it)
+                        if (bot.getBotItems().contains(ItemType.INVERTER) && liveBullets > 1) {
+                            bot.getBotItems().remove(ItemType.INVERTER);
+                            useInverter(bot);
+                            scheduleNext(bot, this);
+                            return;
+                        }
+
+                        // Option B: Use Handcuffs on next player to skip them
+                        BuckshotPlayer nextOpponent = getNextAlivePlayerAfter(bot);
+                        if (nextOpponent != null && !nextOpponent.isHandcuffed() &&
+                            bot.getBotItems().contains(ItemType.HANDCUFFS) && !nextOpponent.isBot()) {
+                            // Prioritize handcuffing human players
+                            bot.getBotItems().remove(ItemType.HANDCUFFS);
+                            useHandcuffsAutoTarget(bot);
+                            scheduleNext(bot, this);
+                            return;
+                        }
+
+                        // Option C: Use Handsaw to eliminate a threat with 2x damage
+                        if (!bot.hasSaw() && bot.getBotItems().contains(ItemType.HANDSAW)) {
+                            // If we can kill an opponent with one shot
+                            BuckshotPlayer target = findKillableTarget(bot, 2);
+                            if (target != null) {
+                                useHandsaw(bot);
+                                scheduleNext(bot, this);
+                                return;
+                            }
+                        }
+
+                        // Option D: Use Beer to eject dangerous bullet
+                        if (bot.getBotItems().contains(ItemType.BEER) && liveRatio > 0.5) {
+                            bot.getBotItems().remove(ItemType.BEER);
+                            useBeer(bot);
+                            scheduleNext(bot, this);
+                            return;
+                        }
+
+                        // Option E: Shoot opponent (prefer weaker targets)
+                        BuckshotPlayer target = findBestTarget(bot);
+                        if (target != null) {
+                            // If we have saw, activate it first
+                            if (!bot.hasSaw() && bot.getBotItems().contains(ItemType.HANDSAW)) {
+                                useHandsaw(bot);
+                                scheduleNext(bot, this);
+                                return;
+                            }
+                            shootTarget(bot, target);
+                            return;
+                        }
+
+                        // Option F: Last resort - shoot self
+                        executeBotShot(bot);
+                        return;
+
+                    } else { // NEXT BULLET IS BLANK
+                        // Blank is great - we get extra turn!
+
+                        // Option A: Use Inverter to turn blank to live (attack!)
+                        if (bot.getBotItems().contains(ItemType.INVERTER) && alivePlayers > 1) {
+                            bot.getBotItems().remove(ItemType.INVERTER);
+                            useInverter(bot);
+                            scheduleNext(bot, this);
+                            return;
+                        }
+
+                        // Option B: Drink beer to eject another bullet (get info + safe)
+                        if (bot.getBotItems().contains(ItemType.BEER) && liveBullets > 0) {
+                            bot.getBotItems().remove(ItemType.BEER);
+                            useBeer(bot);
+                            scheduleNext(bot, this);
+                            return;
+                        }
+
+                        // Option C: Use handcuffs on next player (they'll skip)
                         BuckshotPlayer nextOpponent = getNextAlivePlayerAfter(bot);
                         if (nextOpponent != null && !nextOpponent.isHandcuffed() && bot.getBotItems().contains(ItemType.HANDCUFFS)) {
                             bot.getBotItems().remove(ItemType.HANDCUFFS);
@@ -1335,43 +2005,220 @@ public class BuckshotGame {
                             scheduleNext(bot, this);
                             return;
                         }
-                        // Use Handsaw to double damage
-                        if (!bot.hasSaw() && bot.getBotItems().contains(ItemType.HANDSAW)) {
-                            useHandsaw(bot);
-                            scheduleNext(bot, this);
-                            return;
-                        }
-                    } else { // BLANK
-                        // Inverter turns blank to live!
-                        if (bot.getBotItems().contains(ItemType.INVERTER)) {
-                            bot.getBotItems().remove(ItemType.INVERTER);
-                            useInverter(bot);
-                            // After inverting, re-evaluate from the top (nextKnown changed)
-                            scheduleNext(bot, this);
-                            return;
-                        }
-                        // If blank and no inverter, shoot self to get extra turn
+
+                        // Option D: Shoot self for extra turn (best option with blank)
                         executeBotShot(bot);
                         return;
                     }
                 }
 
-                // 4. Use Beer to eject bullet if we don't know it but we have Beer and want to play safe
-                if (nextKnown == null && bot.getBotItems().contains(ItemType.BEER)) {
-                    double liveChance = (double) getLiveBulletCount() / bullets.size();
-                    if (liveChance < 0.7) {
-                        bot.getBotItems().remove(ItemType.BEER);
-                        useBeer(bot);
-                        scheduleNext(bot, this);
-                        return;
+                // Priority 4: PROBABILISTIC DECISION - When we don't know the bullet
+                if (nextKnown == null) {
+                    // Calculate risk assessment
+                    double riskScore = calculateRiskScore(bot, liveRatio, myHp);
+
+                    if (riskScore > 0.7) {
+                        // HIGH RISK - Be defensive
+                        if (bot.getBotItems().contains(ItemType.BEER)) {
+                            bot.getBotItems().remove(ItemType.BEER);
+                            useBeer(bot);
+                            scheduleNext(bot, this);
+                            return;
+                        }
+                        // Use magnifying glass if we have it
+                        if (bot.getBotItems().contains(ItemType.MAGNIFYING_GLASS)) {
+                            bot.getBotItems().remove(ItemType.MAGNIFYING_GLASS);
+                            useMagnifyingGlass(bot);
+                            scheduleNext(bot, this);
+                            return;
+                        }
+                    } else if (riskScore > 0.4) {
+                        // MEDIUM RISK - Balanced approach
+                        // Prefer shooting self if blanks are more common
+                        if (liveRatio < 0.5) {
+                            executeBotShot(bot);
+                            return;
+                        } else if (bot.getBotItems().contains(ItemType.MAGNIFYING_GLASS)) {
+                            bot.getBotItems().remove(ItemType.MAGNIFYING_GLASS);
+                            useMagnifyingGlass(bot);
+                            scheduleNext(bot, this);
+                            return;
+                        }
+                    } else {
+                        // LOW RISK - Aggressive
+                        if (liveRatio < 0.4) {
+                            // More blanks - shoot self for extra turns
+                            executeBotShot(bot);
+                            return;
+                        } else {
+                            // Target weakest opponent
+                            BuckshotPlayer target = findBestTarget(bot);
+                            if (target != null) {
+                                shootTarget(bot, target);
+                                return;
+                            }
+                        }
                     }
                 }
 
-                // 5. Final action: SHOOT!
+                // Ultimate fallback - random shot
                 executeBotShot(bot);
             }
 
+            // Helper methods for enhanced bot AI
+            private double calculateRiskScore(BuckshotPlayer bot, double liveRatio, int hp) {
+                double risk = liveRatio;
+                // Higher risk if HP is low
+                if (hp == 1) risk += 0.3;
+                else if (hp == 2) risk += 0.1;
+                // Higher risk in early rounds with few players
+                if (getAlivePlayers().size() <= 3) risk += 0.1;
+                return Math.min(risk, 1.0);
+            }
+
+            private boolean tryBotAdrenaline(BuckshotPlayer bot, Boolean nextKnown, int myHp, int myMaxHp, double liveRatio, int liveBullets, int blankBullets) {
+                if (!bot.getBotItems().contains(ItemType.ADRENALINE)) {
+                    return false;
+                }
+
+                BuckshotPlayer stealTarget = findBestStealTarget(bot);
+                if (stealTarget == null) {
+                    return false;
+                }
+
+                List<ItemType> stealable = getStealableItems(stealTarget);
+                if (stealable.isEmpty()) {
+                    return false;
+                }
+
+                // Decide the best item to steal based on the state
+                ItemType stolenItem = null;
+                if (nextKnown != null) {
+                    if (nextKnown) { // LIVE
+                        if (stealable.contains(ItemType.INVERTER) && bullets.size() > 1) {
+                            stolenItem = ItemType.INVERTER;
+                        } else if (stealable.contains(ItemType.BEER)) {
+                            stolenItem = ItemType.BEER;
+                        } else if (stealable.contains(ItemType.HANDCUFFS)) {
+                            stolenItem = ItemType.HANDCUFFS;
+                        } else if (myHp < myMaxHp && stealable.contains(ItemType.CIGARETTE)) {
+                            stolenItem = ItemType.CIGARETTE;
+                        } else if (stealable.contains(ItemType.HANDSAW)) {
+                            stolenItem = ItemType.HANDSAW;
+                        }
+                    } else { // BLANK
+                        if (stealable.contains(ItemType.INVERTER)) {
+                            stolenItem = ItemType.INVERTER;
+                        } else if (stealable.contains(ItemType.HANDCUFFS)) {
+                            stolenItem = ItemType.HANDCUFFS;
+                        } else if (myHp < myMaxHp && stealable.contains(ItemType.CIGARETTE)) {
+                            stolenItem = ItemType.CIGARETTE;
+                        } else if (stealable.contains(ItemType.MAGNIFYING_GLASS)) {
+                            stolenItem = ItemType.MAGNIFYING_GLASS;
+                        } else if (stealable.contains(ItemType.BURNER_PHONE)) {
+                            stolenItem = ItemType.BURNER_PHONE;
+                        }
+                    }
+                } else { // UNKNOWN
+                    if (stealable.contains(ItemType.MAGNIFYING_GLASS)) {
+                        stolenItem = ItemType.MAGNIFYING_GLASS;
+                    } else if (stealable.contains(ItemType.BURNER_PHONE) && bullets.size() > 2) {
+                        stolenItem = ItemType.BURNER_PHONE;
+                    } else if (myHp < myMaxHp && stealable.contains(ItemType.CIGARETTE)) {
+                        stolenItem = ItemType.CIGARETTE;
+                    } else if (stealable.contains(ItemType.BEER) && liveRatio > 0.5) {
+                        stolenItem = ItemType.BEER;
+                    } else if (stealable.contains(ItemType.HANDCUFFS)) {
+                        stolenItem = ItemType.HANDCUFFS;
+                    }
+                }
+
+                if (stolenItem == null) {
+                    // Fallback to any useful item
+                    for (ItemType it : stealable) {
+                        if (it != ItemType.ADRENALINE) {
+                            stolenItem = it;
+                            break;
+                        }
+                    }
+                }
+
+                if (stolenItem != null) {
+                    bot.getBotItems().remove(ItemType.ADRENALINE);
+                    consumeItemFromInventory(stealTarget, getItemModelData(stolenItem));
+                    broadcastToPlayers("§8[§d💉§8] §e" + bot.getName() + " §7menggunakan Adrenalin untuk mencuri " + getItemIcon(stolenItem) + " " + getItemDisplayName(stolenItem).split(" §7")[0] + " §7dari §e" + stealTarget.getName());
+                    
+                    // Trigger visual / audio effects for bot
+                    Location loc = getPlayerLocation(bot);
+                    if (loc != null && loc.getWorld() != null) {
+                        loc.getWorld().playSound(loc, Sound.ENTITY_ZOMBIE_INFECT, 0.5f, 1.5f);
+                    }
+
+                    // Perform the action
+                    switch (stolenItem) {
+                        case MAGNIFYING_GLASS -> useMagnifyingGlass(bot);
+                        case CIGARETTE -> useCigarette(bot);
+                        case BEER -> useBeer(bot);
+                        case HANDSAW -> useHandsaw(bot);
+                        case BURNER_PHONE -> useBurnerPhone(bot);
+                        case INVERTER -> useInverter(bot);
+                        case EXPIRED_MEDICINE -> useExpiredMedicine(bot);
+                        case HANDCUFFS -> useHandcuffsAutoTarget(bot);
+                    }
+                    return true;
+                }
+                return false;
+            }
+
+            private BuckshotPlayer findBestTarget(BuckshotPlayer bot) {
+                BuckshotPlayer bestTarget = null;
+                int lowestHp = Integer.MAX_VALUE;
+
+                for (BuckshotPlayer target : getAlivePlayers()) {
+                    if (target.getUuid().equals(bot.getUuid())) continue;
+                    if (target.isDead()) continue;
+
+                    // Prefer targeting low HP players
+                    if (target.getHp() < lowestHp) {
+                        lowestHp = target.getHp();
+                        bestTarget = target;
+                    }
+                }
+                return bestTarget;
+            }
+
+            private BuckshotPlayer findKillableTarget(BuckshotPlayer bot, int damage) {
+                for (BuckshotPlayer target : getAlivePlayers()) {
+                    if (target.getUuid().equals(bot.getUuid())) continue;
+                    if (target.isDead()) continue;
+                    if (target.getHp() <= damage) {
+                        return target;
+                    }
+                }
+                return null;
+            }
+
+            private BuckshotPlayer findBestStealTarget(BuckshotPlayer bot) {
+                BuckshotPlayer bestTarget = null;
+                int maxItems = 0;
+
+                for (BuckshotPlayer target : getAlivePlayers()) {
+                    if (target.getUuid().equals(bot.getUuid())) continue;
+                    if (target.isDead()) continue;
+
+                    int itemCount = getStealableItems(target).size();
+                    if (itemCount > maxItems) {
+                        maxItems = itemCount;
+                        bestTarget = target;
+                    }
+                }
+                return bestTarget;
+            }
+
             private void scheduleNext(BuckshotPlayer bot, org.bukkit.scheduler.BukkitRunnable currentTask) {
+                if (!gameActive || bullets.isEmpty()) {
+                    return;
+                }
                 new org.bukkit.scheduler.BukkitRunnable() {
                     @Override
                     public void run() {
@@ -1463,36 +2310,32 @@ public class BuckshotGame {
     }
 
     private void reloadBullets() {
-        if (!gameActive) return;
+        if (!gameActive || isReloading) return;
+        isReloading = true;
+        stopTurnTimer();
 
-        // Check if we should advance to the next round
-        if (currentRound < maxRounds) {
-            // Advance to next round
-            currentRound++;
-            startNewRound();
-        } else {
-            // Already at max round — just reload bullets within same round
-            subRound++;
-            broadcastToPlayers("§8[§e🔄§8] §7Dealer melakukan reload...");
-            playPumpActionSound();
+        // In Buckshot 2.0, if bullets run out and no one has won the round yet, we just continuously reload bullets and items.
+        broadcastToPlayers("§8[§e🔄§8] §7Dealer mengambil peluru baru...");
+        playPumpActionSound();
 
-            Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
-                if (!gameActive) return;
-                initializeBullets();
-                broadcastToPlayers("§8[§c🔫§8] §7Memuat: §c" + getLiveBulletCount() + " LIVE §f| §a" + getBlankBulletCount() + " BLANK");
-                distributeItemsToPlayers();
-                advanceTurn();
-            }, 40L);
-        }
+        Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
+            isReloading = false;
+            if (!gameActive) return;
+            initializeBullets();
+            broadcastToPlayers("§8[§c🔫§8] §7Memuat peluru baru.");
+            distributeItemsToPlayers(() -> {
+                startTurn();
+            });
+        }, 40L);
     }
 
     private void startNewRound() {
-        // Determine HP for new round
+        // Determine HP for new round (Buckshot 2.0 logic)
         int newMaxHp;
         switch (currentRound) {
-            case 2: newMaxHp = 4; break;
-            case 3: newMaxHp = 6; break;
-            default: newMaxHp = 4; break;
+            case 2: newMaxHp = 5; break;
+            case 3: newMaxHp = 4; break;
+            default: newMaxHp = 5; break;
         }
 
         // Dramatic round transition
@@ -1507,7 +2350,7 @@ public class BuckshotGame {
             if (!bp.isBot()) {
                 Player p = Bukkit.getPlayer(bp.getUuid());
                 if (p != null) {
-                    p.sendTitle("§e§l⚔ RONDE " + currentRound + " ⚔", "§7HP: §c" + newMaxHp + " ❤", 20, 60, 20);
+                    p.sendTitle("§e§l⚔ RONDE " + currentRound + " ⚔", "§7HP: §c" + newMaxHp + " §8/ §c" + newMaxHp + " ❤", 20, 60, 20);
                     p.playSound(p.getLocation(), Sound.ENTITY_ENDER_DRAGON_GROWL, 0.5f, 0.8f);
                 }
             }
@@ -1542,15 +2385,16 @@ public class BuckshotGame {
             }
 
             // Load new bullets and distribute items
+            isReloading = false;
             initializeBullets();
-            broadcastToPlayers("§8[§c🔫§8] §7Memuat: §c" + getLiveBulletCount() + " LIVE §f| §a" + getBlankBulletCount() + " BLANK");
-            distributeItemsToPlayers();
+            broadcastToPlayers("§8[§c🔫§8] §7Memuat peluru baru.");
+            distributeItemsToPlayers(() -> {
+                // Show health status
+                showHealthStatus();
 
-            // Show health status
-            showHealthStatus();
-
-            // Start next turn
-            advanceTurn();
+                // Start next turn
+                startTurn();
+            });
         }, 60L);
     }
 
@@ -1572,11 +2416,35 @@ public class BuckshotGame {
             loc.getWorld().playSound(loc, Sound.ENTITY_WITHER_DEATH, 1.0f, 0.8f);
             loc.getWorld().spawnParticle(Particle.SOUL, loc, 50, 0.5, 1, 0.5, 0.1);
             loc.getWorld().spawnParticle(Particle.LARGE_SMOKE, loc.clone().add(0, 0.5, 0), 30, 0.5, 0.5, 0.5, 0.05);
+
+            // Enhanced visual death effect
+            if (visualEffects != null) {
+                if (!bp.isBot()) {
+                    Player p = Bukkit.getPlayer(bp.getUuid());
+                    if (p != null) {
+                        visualEffects.playDeathSequence(p);
+                        visualEffects.playBloodSplatter(p, 50);
+                    }
+                }
+            }
+
+            // Audio feedback
+            if (audioManager != null && !bp.isBot()) {
+                Player p = Bukkit.getPlayer(bp.getUuid());
+                if (p != null) {
+                    audioManager.playDeathSound(p);
+                }
+            }
         }
 
         if (!bp.isBot()) {
             Player p = Bukkit.getPlayer(bp.getUuid());
             if (p != null) {
+                // Stop heartbeat on death
+                if (audioManager != null) {
+                    audioManager.stopHeartbeat(p);
+                }
+
                 // CRITICAL: Save the player's current arena location BEFORE changing gamemode
                 // GameMode.SPECTATOR auto-teleports to world spawn, so we must counter that
                 final Location arenaLoc = p.getLocation().clone();
@@ -1593,14 +2461,33 @@ public class BuckshotGame {
         }
 
         broadcastToPlayers("§8[§a👥§8] §7Pemain tersisa: §a" + getAlivePlayers().size() + "§7/§f" + players.size());
+        BuckshotScoreboard.updateScoreboard(this);
 
         // Guard against double endGame - only end if still active
         if (gameActive && getAlivePlayers().size() <= 1) {
             Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
                 if (gameActive) { // Double-check inside delayed task
-                    endGame();
+                    if (currentRound < maxRounds) {
+                        // Advance to next round
+                        BuckshotPlayer winnerBp = getAlivePlayers().isEmpty() ? null : getAlivePlayers().get(0);
+                        if (winnerBp != null) {
+                            broadcastToPlayers("§8[§e🏆§8] §e" + winnerBp.getName() + " §7memenangkan Ronde " + currentRound + "!");
+                        } else {
+                            broadcastToPlayers("§8[§e🏆§8] §7Tidak ada survivor di Ronde " + currentRound + "!");
+                        }
+                        broadcastToPlayers("§7Memulai Ronde " + (currentRound + 1) + " dalam 3 detik...");
+                        currentRound++;
+                        
+                        Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
+                            if (!gameActive) return;
+                            reviveAllPlayers();
+                            startNewRound();
+                        }, 60L); // 3 detik delay tambahan
+                    } else {
+                        endGame();
+                    }
                 }
-            }, 40L);
+            }, 60L);
         } else if (gameActive) {
             // Dead player was killed, advance turn to next alive player
             Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
@@ -1614,19 +2501,33 @@ public class BuckshotGame {
     public void endGame() {
         gameActive = false;
         stopTurnTimer();
+        BuckshotScoreboard.removeScoreboard(this);
+
+        if (audioManager != null) {
+            for (BuckshotPlayer bp : players) {
+                if (!bp.isBot()) {
+                    Player p = Bukkit.getPlayer(bp.getUuid());
+                    if (p != null) {
+                        audioManager.stopHeartbeat(p);
+                    }
+                }
+            }
+        }
 
         List<BuckshotPlayer> alive = getAlivePlayers();
 
         Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
             if (alive.isEmpty()) {
                 // Draw - everyone died
-                broadcastToPlayers("§8[§4💀§8] §4§lGAME OVER - TIDAK ADA PEMENANG!");
-                broadcastToPlayers("§8[§4💀§8] §cSemua pemain telah mati...");
+                broadcastToPlayers("§8[§c💀§8] §4§lGAME OVER! §7Terima kasih telah bermain.");
 
                 for (BuckshotPlayer bp : players) {
                     Player p = Bukkit.getPlayer(bp.getUuid());
                     if (p != null) {
                         p.sendTitle("§4§l💀 GAME OVER 💀", "§7Tidak ada survivor...", 20, 60, 20);
+                        if (audioManager != null) {
+                            audioManager.playGameEndSound(p, false);
+                        }
                     }
                 }
             } else {
@@ -1680,6 +2581,27 @@ public class BuckshotGame {
         }, 20L);
     }
 
+    private void reviveAllPlayers() {
+        for (BuckshotPlayer bp : players) {
+            bp.setHp(1); // Give temporary HP so they are counted as alive
+            if (!bp.isBot()) {
+                Player p = Bukkit.getPlayer(bp.getUuid());
+                if (p != null) {
+                    Location seat = getPlayerLocation(bp);
+                    if (seat != null) {
+                        p.teleport(seat);
+                    }
+                    if (p.getGameMode() == GameMode.SPECTATOR) {
+                        p.setGameMode(GameMode.SURVIVAL);
+                        p.setAllowFlight(false);
+                        p.setFlying(false);
+                        p.setFallDistance(0);
+                    }
+                }
+            }
+        }
+    }
+
     private void restoreAllPlayers() {
         for (BuckshotPlayer bp : players) {
             if (bp.isBot()) continue;
@@ -1721,20 +2643,59 @@ public class BuckshotGame {
         }
     }
 
-    private void playLiveEffects(BuckshotPlayer bp) {
-        Location loc = getPlayerLocation(bp);
-        if (loc != null && loc.getWorld() != null) {
-            loc.getWorld().spawnParticle(Particle.EXPLOSION, loc, 1);
-            loc.getWorld().spawnParticle(Particle.LAVA, loc.clone().add(0, 0.5, 0), 40, 0.5, 0.5, 0.5, 0.1);
-            loc.getWorld().spawnParticle(Particle.SMOKE, loc.clone().add(0, 0.5, 0), 20, 0.3, 0.3, 0.3, 0.05);
+    private void playLiveEffects(BuckshotPlayer shooter, BuckshotPlayer bp) {
+        Location targetLoc = getPlayerLocation(bp);
+        Location shooterLoc = getPlayerLocation(shooter);
+        if (targetLoc != null && targetLoc.getWorld() != null) {
+            targetLoc.getWorld().spawnParticle(Particle.EXPLOSION, targetLoc, 1);
+            targetLoc.getWorld().spawnParticle(Particle.LAVA, targetLoc.clone().add(0, 0.5, 0), 40, 0.5, 0.5, 0.5, 0.1);
+            targetLoc.getWorld().spawnParticle(Particle.SMOKE, targetLoc.clone().add(0, 0.5, 0), 20, 0.3, 0.3, 0.3, 0.05);
+
+            // Play enhanced visual effects
+            if (visualEffects != null) {
+                if (shooterLoc != null && shooter != bp) {
+                    visualEffects.playBulletTrail(shooterLoc.clone().add(0, 1.5, 0), targetLoc.clone().add(0, 1.0, 0), true);
+                }
+                visualEffects.playBloodSplatter(targetLoc, 30);
+                visualEffects.playMuzzleFlash(targetLoc);
+                visualEffects.playSmokeTrail(targetLoc, 40);
+            }
+
+            // Play heartbeat if HP is low
+            if (!bp.isBot()) {
+                Player p = Bukkit.getPlayer(bp.getUuid());
+                if (p != null && audioManager != null) {
+                    audioManager.playDamageSound(p, 1);
+                    if (bp.getHp() <= bp.getMaxHp() * 0.5) {
+                        audioManager.startHeartbeat(p, bp.getHp(), bp.getMaxHp());
+                    }
+                }
+            }
         }
     }
 
-    private void playBlankEffects(BuckshotPlayer bp) {
+    private void playBlankEffects(BuckshotPlayer shooter, BuckshotPlayer bp) {
         Location loc = getPlayerLocation(bp);
+        Location shooterLoc = getPlayerLocation(shooter);
         if (loc != null && loc.getWorld() != null) {
             loc.getWorld().spawnParticle(Particle.CRIT, loc.clone().add(0, 0.5, 0), 25, 0.3, 0.3, 0.3, 0.05);
             loc.getWorld().spawnParticle(Particle.CLOUD, loc.clone().add(0, 0.5, 0), 15, 0.3, 0.3, 0.3, 0.02);
+
+            // Play enhanced blank effects
+            if (visualEffects != null) {
+                if (shooterLoc != null && shooter != bp) {
+                    visualEffects.playBulletTrail(shooterLoc.clone().add(0, 1.5, 0), loc.clone().add(0, 1.0, 0), false);
+                }
+                visualEffects.playBlankSmoke(bp.isBot() ? null : Bukkit.getPlayer(bp.getUuid()));
+            }
+
+            // Play blank sound
+            if (!bp.isBot()) {
+                Player p = Bukkit.getPlayer(bp.getUuid());
+                if (p != null && audioManager != null) {
+                    audioManager.playGunshot(p, false);
+                }
+            }
         }
     }
 
@@ -1772,7 +2733,7 @@ public class BuckshotGame {
         return item;
     }
 
-    private void stopTurnTimer() {
+    public void stopTurnTimer() {
         if (turnTimer != null) {
             turnTimer.cancel();
             turnTimer = null;
@@ -1842,7 +2803,9 @@ public class BuckshotGame {
         
         if (currentPlayer() != null && currentPlayer().getUuid().equals(player.getUniqueId())) {
             stopTurnTimer();
-            advanceTurn();
+            if (!actionLocked) {
+                advanceTurn();
+            }
         } else if (getAlivePlayers().size() <= 1) {
             endGame();
         }
@@ -1851,8 +2814,16 @@ public class BuckshotGame {
     public UUID getGameId() { return gameId; }
     public List<BuckshotPlayer> getPlayers() { return players; }
     public boolean isGameActive() { return gameActive; }
+    
+    public int getCurrentRound() { return currentRound; }
+    public BuckshotPlayer getCurrentPlayer() {
+        if (players.isEmpty() || currentTurnIndex < 0 || currentTurnIndex >= players.size()) return null;
+        return players.get(currentTurnIndex);
+    }
     public int getLiveBulletCount() { return (int) bullets.stream().filter(b -> b).count(); }
     public int getBlankBulletCount() { return (int) bullets.stream().filter(b -> !b).count(); }
+    public int getInitialLiveBullets() { return initialLiveBullets; }
+    public int getInitialBlankBullets() { return initialBlankBullets; }
     public LinkedList<Boolean> getBullets() { return bullets; }
     public List<ItemType> getCenterItems() { return centerItems; }
 
@@ -1885,5 +2856,21 @@ public class BuckshotGame {
 
     public boolean isPlayerInGame(UUID uuid) {
         return getBuckshotPlayer(uuid) != null;
+    }
+
+    /**
+     * Get list of online player objects from this game
+     */
+    public List<Player> getOnlinePlayers() {
+        List<Player> onlinePlayers = new ArrayList<>();
+        for (BuckshotPlayer bp : players) {
+            if (!bp.isBot()) {
+                Player p = Bukkit.getPlayer(bp.getUuid());
+                if (p != null && p.isOnline()) {
+                    onlinePlayers.add(p);
+                }
+            }
+        }
+        return onlinePlayers;
     }
 }

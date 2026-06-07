@@ -8,7 +8,7 @@ public class BuckshotPlayer {
 
     private final UUID uuid;
     private final String name;
-    private final boolean isBot;
+    private boolean isBot;
     private final List<BuckshotGame.ItemType> botItems;
     private int hp;
     private int maxHp;
@@ -16,6 +16,7 @@ public class BuckshotPlayer {
     private int seatIndex;
     private boolean hasSaw;
     private Boolean knownNextBullet;
+    private boolean processingItem;
 
     public BuckshotPlayer(UUID uuid, String name, int seatIndex) {
         this(uuid, name, seatIndex, false);
@@ -32,6 +33,7 @@ public class BuckshotPlayer {
         this.handcuffed = false;
         this.hasSaw = false;
         this.knownNextBullet = null;
+        this.processingItem = false;
     }
 
     public BuckshotPlayer(UUID uuid, int seatIndex) {
@@ -41,6 +43,7 @@ public class BuckshotPlayer {
     public UUID getUuid() { return uuid; }
     public String getName() { return name; }
     public boolean isBot() { return isBot; }
+    public void setBot(boolean isBot) { this.isBot = isBot; }
     public List<BuckshotGame.ItemType> getBotItems() { return botItems; }
     public int getHp() { return hp; }
     public void setHp(int hp) { this.hp = hp; }
@@ -93,5 +96,13 @@ public class BuckshotPlayer {
         knownBulletIndex = -1;
         knownBulletValue = null;
         knownNextBullet = null;
+    }
+
+    public boolean isProcessingItem() {
+        return processingItem;
+    }
+
+    public void setProcessingItem(boolean processingItem) {
+        this.processingItem = processingItem;
     }
 }

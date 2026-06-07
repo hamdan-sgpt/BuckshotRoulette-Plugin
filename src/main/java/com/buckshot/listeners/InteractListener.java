@@ -3,6 +3,7 @@ package com.buckshot.listeners;
 import com.buckshot.BuckshotRoulette;
 import com.buckshot.gui.TargetGUI;
 import com.buckshot.game.BuckshotGame;
+import com.buckshot.game.BuckshotPlayer;
 import org.bukkit.Bukkit;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
@@ -58,6 +59,16 @@ public class InteractListener implements Listener {
                     player.sendMessage("§c⚠ Bukan giliranmu!");
                     player.setMetadata("bukan_giliran_cooldown", new org.bukkit.metadata.FixedMetadataValue(BuckshotRoulette.getInstance(), System.currentTimeMillis()));
                 }
+            }
+            return;
+        }
+
+        // Check if the player is currently processing an item
+        BuckshotPlayer bp = game.getBuckshotPlayer(player.getUniqueId());
+        if (bp != null && bp.isProcessingItem()) {
+            if (isGameItem) {
+                event.setCancelled(true);
+                player.sendMessage("§c⚠ Harap tunggu item sebelumnya selesai diproses!");
             }
             return;
         }
