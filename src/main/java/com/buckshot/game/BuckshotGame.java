@@ -2589,16 +2589,22 @@ public class BuckshotGame {
             if (!bp.isBot()) {
                 Player p = Bukkit.getPlayer(bp.getUuid());
                 if (p != null) {
-                    Location seat = getPlayerLocation(bp);
-                    if (seat != null) {
-                        p.teleport(seat);
-                    }
                     if (p.getGameMode() == GameMode.SPECTATOR) {
+                        p.setSpectatorTarget(null);
                         p.setGameMode(GameMode.SURVIVAL);
                         p.setAllowFlight(false);
                         p.setFlying(false);
                         p.setFallDistance(0);
                     }
+                    
+                    Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
+                        if (p.isOnline()) {
+                            Location seat = getPlayerLocation(bp);
+                            if (seat != null) {
+                                p.teleport(seat);
+                            }
+                        }
+                    }, 2L);
                 }
             }
         }
