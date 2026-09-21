@@ -1,0 +1,65 @@
+{
+  "shotgun_fire": {
+    "category": "player",
+    "subtitle": "subtitles.buckshot.shotgun_fire",
+    "sounds": [
+      "minecraft:entity.generic.explode"
+    ]
+  },
+  "shotgun_empty": {
+    "category": "player",
+    "subtitle": "subtitles.buckshot.shotgun_empty",
+    "sounds": [
+      "minecraft:block.iron_trapdoor.close"
+    ]
+  },
+  "shotgun_pump": {
+    "category": "player",
+    "subtitle": "subtitles.buckshot.shotgun_pump",
+    "sounds": [
+      "minecraft:item.crossbow.loading_end"
+    ]
+  },
+  "handsaw_cut": {
+    "category": "player",
+    "subtitle": "subtitles.buckshot.handsaw_cut",
+    "sounds": [
+      "minecraft:block.grindstone.use"
+    ]
+  },
+  "beer_drink": {
+    "category": "player",
+    "subtitle": "subtitles.buckshot.beer_drink",
+    "sounds": [
+      "minecraft:entity.generic.drink"
+    ]
+  },
+  "cigarette_smoke": {
+    "category": "player",
+    "subtitle": "subtitles.buckshot.cigarette_smoke",
+    "sounds": [
+      "minecraft:item.flintandsteel.use"
+    ]
+  },
+  "defibrillator_zap": {
+    "category": "player",
+    "subtitle": "subtitles.buckshot.defibrillator_zap",
+    "sounds": [
+      "minecraft:entity.lightning_bolt.thunder"
+    ]
+  },
+  "heartbeat": {
+    "category": "ambient",
+    "subtitle": "subtitles.buckshot.heartbeat",
+    "sounds": [
+      "minecraft:entity.warden.heartbeat"
+    ]
+  },
+  "crt_hum": {
+    "category": "ambient",
+    "subtitle": "subtitles.buckshot.crt_hum",
+    "sounds": [
+      "minecraft:block.beacon.ambient"
+    ]
+  }
+}

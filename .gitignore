@@ -23,3 +23,9 @@
 /error_text
 /test_video/
 
+# Forge Mod Gradle & Run Directories
+/mod/.gradle/
+/mod/build/
+/mod/run/
+/mod/run-client*/
+/mod/runs/

@@ -156,7 +156,7 @@ public class TacticalHints {
         sendMessage(player, "§6═══════════════════════════════════════");
         sendMessage(player, "§e§l🎲 BUCKSHOT ROULETTE - TIPS");
         sendMessage(player, "§6═══════════════════════════════════════");
-        sendMessage(player, "§7• §f⚫ §7Klik Kanan: §aTembak Diri Sendiri");
+        sendMessage(player, "§7• §f⚫ §7Shift + Klik Kanan: §aTembak Diri Sendiri");
         sendMessage(player, "§7• §f⚪ §7Klik Kiri: §6Pilih Target untuk Ditembak");
         sendMessage(player, "§7• §fPeluru §cLIVE §7= Mati, §aBLANK §7= Aman");
         sendMessage(player, "§7• §fGunakan item untuk keuntungan strategis!");

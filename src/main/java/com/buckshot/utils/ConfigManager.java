@@ -39,6 +39,10 @@ public class ConfigManager {
     private String resourcePackUrl;
     private String resourcePackHash;
     private boolean resourcePackForced;
+    private boolean localResourcePackEnabled;
+    private int localResourcePackPort;
+    private String localResourcePackHost;
+    private String localResourcePackBind;
 
     // Messages
     private String prefix;
@@ -90,6 +94,10 @@ public class ConfigManager {
         resourcePackUrl = config.getString("resourcepack.url", "");
         resourcePackHash = config.getString("resourcepack.hash", "");
         resourcePackForced = config.getBoolean("resourcepack.forced", false);
+        localResourcePackEnabled = config.getBoolean("resourcepack.local.enabled", true);
+        localResourcePackPort = config.getInt("resourcepack.local.port", 8008);
+        localResourcePackHost = config.getString("resourcepack.local.host", "auto");
+        localResourcePackBind = config.getString("resourcepack.local.bind", "0.0.0.0");
 
         // Load messages
         prefix = colorize(config.getString("messages.prefix", "&6[&eBuckshot&6] "));
@@ -142,6 +150,10 @@ public class ConfigManager {
     public String getResourcePackUrl() { return resourcePackUrl; }
     public String getResourcePackHash() { return resourcePackHash; }
     public boolean isResourcePackForced() { return resourcePackForced; }
+    public boolean isLocalResourcePackEnabled() { return localResourcePackEnabled; }
+    public int getLocalResourcePackPort() { return localResourcePackPort; }
+    public String getLocalResourcePackHost() { return localResourcePackHost; }
+    public String getLocalResourcePackBind() { return localResourcePackBind; }
 
     public String replacePlaceholders(String message, String... placeholders) {
         String result = message;

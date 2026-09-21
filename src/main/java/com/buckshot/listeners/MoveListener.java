@@ -22,9 +22,9 @@ public class MoveListener implements Listener {
         Player player = event.getPlayer();
         if (player == null) return;
 
-        // Check if player is in an active game and is not a spectator
+        // Check if player is in an active game and block movement (or during reload)
         BuckshotGame game = BuckshotRoulette.getInstance().getGameManager().getPlayerGame(player);
-        if (game != null && game.isGameActive() && player.getGameMode() != org.bukkit.GameMode.SPECTATOR) {
+        if (game != null && game.isGameActive() && (game.isReloading() || player.getGameMode() != org.bukkit.GameMode.SPECTATOR)) {
             // Allow looking around but block positional movement
             if (event.getFrom().getBlockX() != event.getTo().getBlockX() ||
                 event.getFrom().getBlockY() != event.getTo().getBlockY() ||

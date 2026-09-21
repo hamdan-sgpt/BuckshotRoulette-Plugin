@@ -4,8 +4,10 @@ import com.buckshot.BuckshotRoulette;
 import com.buckshot.game.BuckshotGame;
 import com.buckshot.game.BuckshotPlayer;
 import com.buckshot.gui.TargetGUI;
+import java.util.List;
 import java.util.UUID;
 import org.bukkit.Bukkit;
+import org.bukkit.Sound;
 import org.bukkit.entity.Player;
 import org.bukkit.event.EventHandler;
 import org.bukkit.event.Listener;
@@ -63,6 +65,24 @@ public class GUIListener implements Listener {
             event.setCancelled(true);
             if (event.getClickedInventory() == event.getView().getTopInventory()) {
                 handleAdrenalineStealSelection(player, event, title);
+            }
+            return;
+        }
+
+        // Handle Bot Control GUI
+        if (title.startsWith(TargetGUI.BOT_CONTROL_TITLE_PREFIX)) {
+            event.setCancelled(true);
+            if (event.getClickedInventory() == event.getView().getTopInventory()) {
+                handleBotControlClick(player, event);
+            }
+            return;
+        }
+
+        // Handle Bot Target Selection GUI
+        if (title.startsWith(TargetGUI.BOT_TARGET_TITLE_PREFIX)) {
+            event.setCancelled(true);
+            if (event.getClickedInventory() == event.getView().getTopInventory()) {
+                handleBotTargetClick(player, event);
             }
             return;
         }
@@ -137,9 +157,13 @@ public class GUIListener implements Listener {
             }
 
             if (targetBp.getUuid().equals(player.getUniqueId())) {
+                player.closeInventory();
                 player.sendMessage("§c⚠ Kamu tidak bisa menembak dirimu sendiri dari GUI!");
                 return;
             }
+
+            // Remove shotgun from player before shooting
+            InteractListener.removeShotgunFromPlayerStatic(player, game);
 
             player.closeInventory();
             player.sendMessage("§6🎯 Target: §c" + targetBp.getName());
@@ -171,8 +195,31 @@ public class GUIListener implements Listener {
                 return;
             }
 
+            // Consume the handcuffs item from player's hand/inventory
+            int handcuffSlot = -1;
+            for (int slot = 0; slot < 9; slot++) {
+                if (slot == 4) continue;
+                org.bukkit.inventory.ItemStack item = player.getInventory().getItem(slot);
+                if (item != null && item.hasItemMeta() && item.getItemMeta().hasCustomModelData()) {
+                    if (item.getItemMeta().getCustomModelData() == BuckshotGame.HANDCUFFS_MODEL_DATA) {
+                        handcuffSlot = slot;
+                        break;
+                    }
+                }
+            }
+            if (handcuffSlot != -1) {
+                org.bukkit.inventory.ItemStack handcuffItem = player.getInventory().getItem(handcuffSlot);
+                if (handcuffItem.getAmount() > 1) {
+                    handcuffItem.setAmount(handcuffItem.getAmount() - 1);
+                } else {
+                    player.getInventory().setItem(handcuffSlot, null);
+                }
+            }
+
             player.closeInventory();
             game.useHandcuffs(game.getBuckshotPlayer(player.getUniqueId()), targetBp);
+            game.refreshPlayerShotgun(player);
+            player.setMetadata("item_use_cooldown", new org.bukkit.metadata.FixedMetadataValue(BuckshotRoulette.getInstance(), System.currentTimeMillis()));
         }
     }
 
@@ -265,14 +312,19 @@ public class GUIListener implements Listener {
                 
                 player.closeInventory();
                 player.sendMessage("§a✅ Kamu mencuri dan menggunakan " + clickedItem.getItemMeta().getDisplayName() + " §adari " + targetBp.getName() + "!");
+                game.broadcastToPlayers("§8[§d💉§8] §e" + player.getName() + " §7mencuri " + clickedItem.getItemMeta().getDisplayName() + " §7dari §e" + targetBp.getName() + " §7menggunakan Adrenalin");
+                game.broadcastTitleToPlayers("§d💉 " + player.getName(), "§7mencuri " + clickedItem.getItemMeta().getDisplayName() + " §7dari §e" + targetBp.getName(), 10, 40, 10);
                 
                 if (!targetBp.isBot()) {
                     Player targetPlayer = Bukkit.getPlayer(targetBp.getUuid());
                     if (targetPlayer != null) {
                         targetPlayer.sendMessage("§c⚠ " + player.getName() + " mencuri " + clickedItem.getItemMeta().getDisplayName() + " §cmilikmu menggunakan Adrenalin!");
+                        targetPlayer.sendTitle("§c⚠️ KECURIAN!", "§f" + player.getName() + " mencuri " + clickedItem.getItemMeta().getDisplayName(), 10, 40, 10);
+                        targetPlayer.playSound(targetPlayer.getLocation(), Sound.ENTITY_WITHER_SPAWN, 0.6f, 1.5f);
                     }
                 }
                 game.refreshPlayerShotgun(player);
+                player.setMetadata("item_use_cooldown", new org.bukkit.metadata.FixedMetadataValue(BuckshotRoulette.getInstance(), System.currentTimeMillis()));
             } else {
                 player.closeInventory();
                 // If it fails, do nothing. The player keeps their Adrenaline.
@@ -287,5 +339,72 @@ public class GUIListener implements Listener {
         int modelData = item.getItemMeta().getCustomModelData();
         return modelData >= BuckshotGame.SHOTGUN_MODEL_DATA &&
                modelData <= BuckshotGame.EXPIRED_MEDICINE_MODEL_DATA;
+    }
+
+    private void handleBotControlClick(Player player, InventoryClickEvent event) {
+        BuckshotGame game = BuckshotRoulette.getInstance().getGameManager().getPlayerGame(player);
+        if (game == null || !game.isGameActive()) return;
+
+        BuckshotPlayer bot = game.getCurrentPlayer();
+        if (bot == null || !bot.isBot()) {
+            player.closeInventory();
+            return;
+        }
+
+        int slot = event.getSlot();
+        if (slot == 11) { // Tembak Lawan
+            player.closeInventory();
+            List<BuckshotPlayer> opponents = game.getAlivePlayers().stream()
+                .filter(bp -> !bp.getUuid().equals(bot.getUuid()))
+                .collect(java.util.stream.Collectors.toList());
+
+            if (opponents.isEmpty()) {
+                player.sendMessage("§c⚠ Tidak ada lawan hidup!");
+            } else if (opponents.size() == 1) {
+                game.shootTarget(bot, opponents.get(0));
+            } else {
+                TargetGUI.openBotTargetSelection(player, bot);
+            }
+        } else if (slot == 15) { // Tembak Diri Sendiri
+            player.closeInventory();
+            game.shootSelf(bot);
+        } else if (slot >= 18 && slot < 18 + bot.getBotItems().size()) {
+            int itemIndex = slot - 18;
+            BuckshotGame.ItemType itemType = bot.getBotItems().get(itemIndex);
+            
+            bot.getBotItems().remove(itemIndex);
+            player.closeInventory();
+            
+            // Execute item use
+            game.botUseItem(bot, itemType);
+            
+            // Reopen GUI after 35 ticks (1.75s) to allow visuals to finish
+            Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
+                if (game.isGameActive() && game.getCurrentPlayer() == bot) {
+                    TargetGUI.openBotControlPanel(player, bot);
+                }
+            }, 35L);
+        }
+    }
+
+    private void handleBotTargetClick(Player player, InventoryClickEvent event) {
+        BuckshotGame game = BuckshotRoulette.getInstance().getGameManager().getPlayerGame(player);
+        if (game == null || !game.isGameActive()) return;
+
+        BuckshotPlayer bot = game.getCurrentPlayer();
+        if (bot == null || !bot.isBot()) {
+            player.closeInventory();
+            return;
+        }
+
+        ItemStack clickedItem = event.getCurrentItem();
+        UUID targetUuid = TargetGUI.getTargetUUIDFromSkull(clickedItem);
+        if (targetUuid == null) return;
+
+        BuckshotPlayer target = game.getBuckshotPlayer(targetUuid);
+        if (target != null) {
+            player.closeInventory();
+            game.shootTarget(bot, target);
+        }
     }
 }

@@ -9,10 +9,19 @@ public class GameManager {
 
     private final Map<UUID, BuckshotGame> activeGames;
     private final Map<UUID, UUID> playerToGame;
+    private final Map<UUID, int[]> customHearts = new HashMap<>();
 
     public GameManager() {
         this.activeGames = new HashMap<>();
         this.playerToGame = new HashMap<>();
+    }
+
+    public void setCustomHearts(UUID hostUuid, int[] hearts) {
+        customHearts.put(hostUuid, hearts);
+    }
+
+    public int[] getCustomHearts(UUID hostUuid) {
+        return customHearts.get(hostUuid);
     }
 
     public BuckshotGame createGame(List<Player> players) {
@@ -37,7 +46,15 @@ public class GameManager {
         }
 
         UUID gameId = UUID.randomUUID();
-        BuckshotGame game = new BuckshotGame(gameId, validPlayers);
+        
+        // Find custom hearts configuration from host
+        UUID hostUuid = validPlayers.get(0).getUniqueId();
+        int[] hearts = customHearts.get(hostUuid);
+        if (hearts == null) {
+            hearts = new int[]{3, 5, 4}; // default
+        }
+
+        BuckshotGame game = new BuckshotGame(gameId, validPlayers, hearts);
 
         activeGames.put(gameId, game);
         for (Player p : validPlayers) {

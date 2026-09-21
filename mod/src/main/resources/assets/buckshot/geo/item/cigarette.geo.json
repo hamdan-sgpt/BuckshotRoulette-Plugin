@@ -1,0 +1,64 @@
+{
+	"format_version": "1.12.0",
+	"minecraft:geometry": [
+		{
+			"description": {
+				"identifier": "geometry.cigarette",
+				"texture_width": 32,
+				"texture_height": 32,
+				"visible_bounds_width": 2,
+				"visible_bounds_height": 2,
+				"visible_bounds_offset": [0, 1, 0]
+			},
+			"bones": [
+				{
+					"name": "root",
+					"pivot": [0, 0, 0]
+				},
+				{
+					"name": "pack",
+					"parent": "root",
+					"pivot": [-2, 3, 0],
+					"cubes": [
+						{"name": "box", "origin": [-3.5, 0, -1], "size": [3, 5.5, 2], "uv": [0, 0]}
+					]
+				},
+				{
+					"name": "cigarette",
+					"parent": "root",
+					"pivot": [0, 4, 0],
+					"cubes": [
+						{"name": "filter", "origin": [-0.4, 0, -0.4], "size": [0.8, 2, 0.8], "uv": [10, 0]},
+						{"name": "paper", "origin": [-0.4, 2, -0.4], "size": [0.8, 4.5, 0.8], "uv": [10, 3]},
+						{"name": "tip_ash", "origin": [-0.4, 6.5, -0.4], "size": [0.8, 0.5, 0.8], "uv": [10, 9]}
+					]
+				},
+				{
+					"name": "lighter",
+					"parent": "root",
+					"pivot": [2.5, 2, 0],
+					"cubes": [
+						{"name": "lighter_case", "origin": [1.5, 0, -0.8], "size": [2, 3.5, 1.6], "uv": [14, 0]},
+						{"name": "lighter_wheel", "origin": [2.2, 3.5, -0.5], "size": [0.8, 0.8, 1], "uv": [22, 0]}
+					]
+				},
+				{
+					"name": "lighter_cap",
+					"parent": "lighter",
+					"pivot": [1.5, 3.5, 0],
+					"cubes": [
+						{"name": "cap", "origin": [1.5, 3.5, -0.8], "size": [2, 1.5, 1.6], "uv": [14, 6]}
+					]
+				},
+				{
+					"name": "flame",
+					"parent": "lighter",
+					"pivot": [2.6, 4.3, 0],
+					"cubes": [
+						{"name": "fire", "origin": [2.1, 4.3, -0.4], "size": [1, 1.8, 0.8], "uv": [22, 3]}
+					]
+				}
+			]
+		}
+	]
+}

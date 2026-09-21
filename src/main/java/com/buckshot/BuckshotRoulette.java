@@ -9,6 +9,7 @@ import com.buckshot.utils.ConfigManager;
 import com.buckshot.utils.TacticalHints;
 import com.buckshot.utils.VisualEffects;
 import org.bukkit.plugin.java.JavaPlugin;
+import java.io.File;
 
 public class BuckshotRoulette extends JavaPlugin {
 
@@ -20,6 +21,8 @@ public class BuckshotRoulette extends JavaPlugin {
     private VisualEffects visualEffects;
     private AudioManager audioManager;
     private TacticalHints tacticalHints;
+    private String resolvedResourcePackUrl;
+    private com.buckshot.utils.ResourcePackServer resourcePackServer;
 
     @Override
     public void onEnable() {
@@ -49,6 +52,7 @@ public class BuckshotRoulette extends JavaPlugin {
         getServer().getPluginManager().registerEvents(new com.buckshot.listeners.QuitListener(this), this);
         getServer().getPluginManager().registerEvents(new com.buckshot.listeners.ResourcePackListener(this), this);
         getServer().getPluginManager().registerEvents(new com.buckshot.listeners.JoinListener(this), this);
+        getServer().getPluginManager().registerEvents(new com.buckshot.listeners.TableShotgunListener(this), this);
 
         getLogger().info("§a═══════════════════════════════════════");
         getLogger().info("§a[ BuckshotRoulette ] Plugin enabled!");
@@ -61,21 +65,76 @@ public class BuckshotRoulette extends JavaPlugin {
     }
 
     private void setupResourcePack() {
-        String resourcePackUrl = configManager.getResourcePackUrl();
-
-        if (resourcePackUrl != null && !resourcePackUrl.isEmpty()) {
-            getLogger().info("§a[ Resource Pack ] URL configured in config.yml");
-            getLogger().info("§7  Note: Players will be prompted to download on join");
-        } else {
-            getLogger().info("§e[ Resource Pack ] Not configured.");
-            getLogger().info("§7  1. Host BuckshotRoulette_ResourcePack.zip somewhere (Google Drive, etc)");
-            getLogger().info("§7  2. Add URL to config.yml resourcepack.url");
-            getLogger().info("§7  3. Restart server");
+        String manualUrl = configManager.getResourcePackUrl();
+        if (manualUrl != null && !manualUrl.isEmpty()) {
+            resolvedResourcePackUrl = manualUrl;
+            getLogger().info("§a[ Resource Pack ] URL configured in config.yml: " + manualUrl);
+            return;
         }
+
+        // Local server
+        if (configManager.isLocalResourcePackEnabled()) {
+            // Save resource pack from jar if not exists
+            File file = new File(getDataFolder(), "BuckshotRoulette_ResourcePack.zip");
+            if (!file.exists()) {
+                getLogger().info("§e[ Resource Pack ] Extracting BuckshotRoulette_ResourcePack.zip to data folder...");
+                saveResource("BuckshotRoulette_ResourcePack.zip", false);
+            }
+
+            int port = configManager.getLocalResourcePackPort();
+            String bind = configManager.getLocalResourcePackBind();
+            String host = configManager.getLocalResourcePackHost();
+
+            // Start HTTP server
+            resourcePackServer = new com.buckshot.utils.ResourcePackServer(this);
+            resourcePackServer.start(bind, port);
+
+            if (host.equalsIgnoreCase("auto")) {
+                getLogger().info("§e[ Resource Pack ] Resolving public IP address asynchronously...");
+                getServer().getScheduler().runTaskAsynchronously(this, () -> {
+                    String publicIp = getPublicIp();
+                    resolvedResourcePackUrl = "http://" + publicIp + ":" + port + "/resourcepack.zip";
+                    getServer().getScheduler().runTask(this, () -> {
+                        getLogger().info("§a[ Resource Pack ] Resource pack URL set to: " + resolvedResourcePackUrl);
+                    });
+                });
+            } else {
+                resolvedResourcePackUrl = "http://" + host + ":" + port + "/resourcepack.zip";
+                getLogger().info("§a[ Resource Pack ] Resource pack URL set to: " + resolvedResourcePackUrl);
+            }
+        } else {
+            getLogger().info("§e[ Resource Pack ] Local server disabled and no manual URL provided.");
+        }
+    }
+
+    private String getPublicIp() {
+        try {
+            java.net.URL url = new java.net.URL("https://api.ipify.org");
+            java.net.HttpURLConnection conn = (java.net.HttpURLConnection) url.openConnection();
+            conn.setConnectTimeout(5000);
+            conn.setReadTimeout(5000);
+            try (java.io.BufferedReader reader = new java.io.BufferedReader(new java.io.InputStreamReader(conn.getInputStream()))) {
+                return reader.readLine().trim();
+            }
+        } catch (Exception e) {
+            getLogger().warning("§c[ Resource Pack ] Failed to resolve public IP: " + e.getMessage() + ". Falling back to server IP.");
+            String serverIp = getServer().getIp();
+            if (serverIp != null && !serverIp.isEmpty()) {
+                return serverIp;
+            }
+            return "127.0.0.1";
+        }
+    }
+
+    public String getResolvedResourcePackUrl() {
+        return resolvedResourcePackUrl;
     }
 
     @Override
     public void onDisable() {
+        if (resourcePackServer != null) {
+            resourcePackServer.stop();
+        }
         if (gameManager != null) {
             gameManager.endAllGames();
         }

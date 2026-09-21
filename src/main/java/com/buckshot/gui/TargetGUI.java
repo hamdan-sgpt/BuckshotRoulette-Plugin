@@ -27,7 +27,11 @@ public class TargetGUI {
         BuckshotGame game = BuckshotRoulette.getInstance().getGameManager().getPlayerGame(player);
         if (game == null) return;
 
+        openTargetSelectionWithShotgun(player, game);
+    }
 
+    public static void openTargetSelectionWithShotgun(Player player, BuckshotGame game) {
+        if (player == null || game == null) return;
 
         List<BuckshotPlayer> alivePlayers = new ArrayList<>();
         for (BuckshotPlayer bp : game.getPlayers()) {
@@ -317,5 +321,101 @@ public class TargetGUI {
         }
 
         player.openInventory(gui);
+    }
+
+    public static final String BOT_CONTROL_TITLE_PREFIX = "§d§lKONTROL BOT: ";
+    public static final String BOT_TARGET_TITLE_PREFIX = "§c§lBOT TEMBAK: ";
+
+    public static void openBotControlPanel(Player host, BuckshotPlayer bot) {
+        if (host == null || bot == null || BuckshotRoulette.getInstance() == null) return;
+        
+        Inventory gui = Bukkit.createInventory(null, 27, BOT_CONTROL_TITLE_PREFIX + bot.getName());
+        
+        // Filler
+        ItemStack filler = createFiller();
+        for (int i = 0; i < 27; i++) {
+            gui.setItem(i, filler);
+        }
+        
+        // Shoot Target item (Red Wool)
+        ItemStack shootLawan = new ItemStack(Material.RED_WOOL);
+        var metaLawan = shootLawan.getItemMeta();
+        metaLawan.setDisplayName("§c§lTEMBAK LAWAN");
+        metaLawan.setLore(Arrays.asList(
+            "§7Pilih lawan untuk ditembak",
+            "§7oleh " + bot.getName() + "."
+        ));
+        shootLawan.setItemMeta(metaLawan);
+        gui.setItem(11, shootLawan);
+        
+        // Shoot Self item (Green Wool)
+        ItemStack shootSelf = new ItemStack(Material.GREEN_WOOL);
+        var metaSelf = shootSelf.getItemMeta();
+        metaSelf.setDisplayName("§a§lTEMBAK DIRI SENDIRI");
+        metaSelf.setLore(Arrays.asList(
+            "§7Suruh " + bot.getName() + " menembak",
+            "§7diri sendiri."
+        ));
+        shootSelf.setItemMeta(metaSelf);
+        gui.setItem(15, shootSelf);
+        
+        // Bot items row (row 3: slots 18-26)
+        int slot = 18;
+        for (BuckshotGame.ItemType itemType : bot.getBotItems()) {
+            if (slot >= 27) break;
+            
+            ItemStack item = BuckshotGame.createItemStack(itemType);
+            if (item != null) {
+                var meta = item.getItemMeta();
+                if (meta != null) {
+                    List<String> lore = meta.getLore();
+                    if (lore == null) lore = new ArrayList<>();
+                    else lore = new ArrayList<>(lore); // mutable
+                    lore.add("");
+                    lore.add("§eKlik untuk menyuruh bot menggunakan item ini!");
+                    meta.setLore(lore);
+                    item.setItemMeta(meta);
+                }
+                gui.setItem(slot, item);
+            }
+            slot++;
+        }
+        
+        host.openInventory(gui);
+    }
+
+    public static void openBotTargetSelection(Player host, BuckshotPlayer bot) {
+        if (host == null || bot == null || BuckshotRoulette.getInstance() == null) return;
+        BuckshotGame game = BuckshotRoulette.getInstance().getGameManager().getPlayerGame(host);
+        if (game == null) return;
+        
+        List<BuckshotPlayer> otherPlayers = new ArrayList<>();
+        for (BuckshotPlayer bp : game.getPlayers()) {
+            if (bp.getHp() > 0 && !bp.getUuid().equals(bot.getUuid())) {
+                otherPlayers.add(bp);
+            }
+        }
+        
+        if (otherPlayers.isEmpty()) {
+            host.sendMessage("§c⚠ Tidak ada lawan untuk ditembak!");
+            return;
+        }
+        
+        int size = Math.min(54, ((otherPlayers.size() / 9) + 1) * 9);
+        Inventory gui = Bukkit.createInventory(null, size, BOT_TARGET_TITLE_PREFIX + bot.getName());
+        
+        int slot = 0;
+        for (BuckshotPlayer bp : otherPlayers) {
+            ItemStack skull = createPlayerSkull(bp); // Reuse existing head creation
+            gui.setItem(slot, skull);
+            slot++;
+        }
+        
+        ItemStack filler = createFiller();
+        for (int i = slot; i < size; i++) {
+            gui.setItem(i, filler);
+        }
+        
+        host.openInventory(gui);
     }
 }

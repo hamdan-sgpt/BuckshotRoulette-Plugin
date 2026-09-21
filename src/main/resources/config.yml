@@ -1,10 +1,21 @@
 # BuckshotRoulette Configuration
 
-# ResourcePack URL (optional - host your resourcepack somewhere and put the URL here)
 resourcepack:
   url: ""
   hash: ""
   forced: false
+  local:
+    # If true, hosts the resourcepack zip file locally on the server using a built-in web server.
+    enabled: true
+    # Port to run the local HTTP server on (make sure it's open on your firewall)
+    port: 22284
+    # Host IP / domain used for players to download.
+    # Use "auto" to automatically fetch the server's public IP.
+    # Use "localhost" for local testing.
+    # Or specify your server's domain/IP (e.g. "play.myserver.com")
+    host: "basic-7.alstore.space"
+    # Bind address for local server (0.0.0.0 binds to all interfaces)
+    bind: "0.0.0.0"
 
 # Game Settings
 game:

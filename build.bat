@@ -67,7 +67,7 @@ echo ============================================
 echo   Building BuckshotRoulette...
 echo ============================================
 
-call mvn clean package -DskipTests
+call "%MAVEN_HOME%\bin\mvn.cmd" clean package -DskipTests
 
 if %ERRORLEVEL% neq 0 (
     echo.

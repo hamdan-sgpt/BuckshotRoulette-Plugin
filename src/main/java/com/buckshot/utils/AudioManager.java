@@ -17,7 +17,7 @@ public class AudioManager {
     private final Map<UUID, Boolean> ambientMusicEnabled;
 
     private static final float DEFAULT_VOLUME = 0.8f;
-    private static final float HEARTBEAT_VOLUME = 0.3f;
+    private static final float HEARTBEAT_VOLUME = 0.4f;
 
     public AudioManager() {
         this.activeAudioTasks = new ConcurrentHashMap<>();
@@ -30,27 +30,9 @@ public class AudioManager {
         Location loc = player.getLocation();
 
         if (isLive) {
-            // Live bullet - loud explosion
-            player.playSound(loc, Sound.ENTITY_GENERIC_EXPLODE, 1.0f, 0.6f);
-            player.playSound(loc, Sound.ENTITY_WITHER_HURT, 0.5f, 0.5f);
-            player.playSound(loc, Sound.ENTITY_GENERIC_HURT, 0.6f, 0.4f);
-
-            // Echo effect
-            Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
-                if (player.isOnline()) {
-                    player.playSound(loc, Sound.ENTITY_GENERIC_EXPLODE, 0.4f, 0.4f);
-                }
-            }, 5L);
-
-            Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
-                if (player.isOnline()) {
-                    player.playSound(loc, Sound.ENTITY_GENERIC_EXPLODE, 0.2f, 0.3f);
-                }
-            }, 10L);
+            player.playSound(loc, "buckshot:gunshot_live", 1.0f, 1.0f);
         } else {
-            // Blank - click and puff
-            player.playSound(loc, Sound.BLOCK_WOODEN_BUTTON_CLICK_ON, 0.8f, 2.0f);
-            player.playSound(loc, Sound.ENTITY_GENERIC_DRINK, 0.3f, 1.5f);
+            player.playSound(loc, "buckshot:gunshot_blank", 1.0f, 1.0f);
         }
     }
 
@@ -58,76 +40,59 @@ public class AudioManager {
         if (loc == null || loc.getWorld() == null) return;
 
         if (isLive) {
-            loc.getWorld().playSound(loc, Sound.ENTITY_GENERIC_EXPLODE, 1.0f, 0.6f);
-            loc.getWorld().playSound(loc, Sound.ENTITY_WITHER_HURT, 0.5f, 0.5f);
+            loc.getWorld().playSound(loc, "buckshot:gunshot_live", 1.0f, 1.0f);
         } else {
-            loc.getWorld().playSound(loc, Sound.BLOCK_WOODEN_BUTTON_CLICK_ON, 0.8f, 2.0f);
+            loc.getWorld().playSound(loc, "buckshot:gunshot_blank", 1.0f, 1.0f);
         }
     }
 
     public void playPumpActionSound(Player player) {
         if (player == null || !player.isOnline()) return;
         Location loc = player.getLocation();
-
-        player.playSound(loc, Sound.ITEM_CROSSBOW_LOADING_START, 0.8f, 1.2f);
-        player.playSound(loc, Sound.BLOCK_CHEST_LOCKED, 0.4f, 0.5f);
-
-        // Mechanical sounds
-        Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
-            if (player.isOnline()) {
-                player.playSound(loc, Sound.BLOCK_PISTON_CONTRACT, 0.3f, 1.5f);
-            }
-        }, 3L);
+        player.playSound(loc, "buckshot:shotgun_pump", 1.0f, 1.0f);
     }
 
     public void playPumpActionSound(Location loc) {
         if (loc == null || loc.getWorld() == null) return;
-
-        loc.getWorld().playSound(loc, Sound.ITEM_CROSSBOW_LOADING_START, 0.8f, 1.2f);
-        loc.getWorld().playSound(loc, Sound.BLOCK_CHEST_LOCKED, 0.4f, 0.5f);
-
-        Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
-            loc.getWorld().playSound(loc, Sound.BLOCK_PISTON_CONTRACT, 0.3f, 1.5f);
-        }, 3L);
+        loc.getWorld().playSound(loc, "buckshot:shotgun_pump", 1.0f, 1.0f);
     }
 
     public void playEmptyClickSound(Player player) {
         if (player == null || !player.isOnline()) return;
         Location loc = player.getLocation();
-
-        player.playSound(loc, Sound.BLOCK_WOODEN_BUTTON_CLICK_OFF, 1.0f, 1.5f);
-        player.playSound(loc, Sound.BLOCK_NOTE_BLOCK_BASS, 0.3f, 0.5f);
+        player.playSound(loc, "buckshot:click_empty", 1.0f, 1.0f);
     }
 
     public void playEmptyClickSound(Location loc) {
         if (loc == null || loc.getWorld() == null) return;
-
-        loc.getWorld().playSound(loc, Sound.BLOCK_WOODEN_BUTTON_CLICK_OFF, 1.0f, 1.5f);
+        loc.getWorld().playSound(loc, "buckshot:click_empty", 1.0f, 1.0f);
     }
 
     public void playReloadSound(Location loc) {
         if (loc == null || loc.getWorld() == null) return;
-
-        loc.getWorld().playSound(loc, Sound.BLOCK_CHEST_LOCKED, 1.0f, 0.5f);
-        loc.getWorld().playSound(loc, Sound.ITEM_CROSSBOW_LOADING_START, 0.8f, 1.2f);
-
-        Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
-            loc.getWorld().playSound(loc, Sound.BLOCK_PISTON_CONTRACT, 0.5f, 1.5f);
-        }, 5L);
+        loc.getWorld().playSound(loc, "buckshot:shotgun_pump", 1.0f, 1.0f);
     }
 
     public void startHeartbeat(Player player, int hp, int maxHp) {
         if (player == null || !player.isOnline()) return;
 
-        // Cancel existing heartbeat
-        stopHeartbeat(player);
+        // Only play heartbeat when HP is critically low (exactly 1 HP left)
+        if (hp != 1) {
+            stopHeartbeat(player);
+            return;
+        }
 
-        // Only play heartbeat when HP is low (below 50%)
-        if (hp >= maxHp * 0.5) return;
+        // If heartbeat is already playing, do NOT restart it!
+        if (playerHeartbeatTasks.containsKey(player.getUniqueId())) {
+            return;
+        }
 
-        // Calculate heartbeat interval based on HP (lower HP = faster heartbeat)
-        double hpRatio = (double) hp / maxHp;
-        int interval = (int) (40 - (1 - hpRatio) * 30); // 10-40 ticks
+        // Play the first heartbeat sound immediately
+        player.playSound(player.getLocation(), "buckshot:heartbeat", HEARTBEAT_VOLUME, 1.0f);
+
+        // Use a longer interval (385 ticks = 19.25 seconds) to match the custom sound file length (19.28 seconds)
+        // and prevent overlapping audio spam
+        int interval = 385;
 
         BukkitRunnable heartbeat = new BukkitRunnable() {
             @Override
@@ -138,18 +103,10 @@ public class AudioManager {
                 }
 
                 Location loc = player.getLocation();
-                float pitch = 1.0f + (float) (1 - hpRatio) * 0.5f;
-                float volume = HEARTBEAT_VOLUME * (float) (1 - hpRatio + 0.3f);
+                float pitch = 1.0f;
+                float volume = HEARTBEAT_VOLUME;
 
-                player.playSound(loc, Sound.BLOCK_NOTE_BLOCK_BASS, volume, pitch);
-
-                // Double beat effect
-                Bukkit.getScheduler().runTaskLater(BuckshotRoulette.getInstance(), () -> {
-                    if (player.isOnline()) {
-                        player.playSound(loc, Sound.BLOCK_NOTE_BLOCK_BASS, volume * 0.7f, pitch * 0.9f);
-                    }
-                }, 4L);
-
+                player.playSound(loc, "buckshot:heartbeat", volume, pitch);
             }
         };
 
@@ -161,6 +118,9 @@ public class AudioManager {
         BukkitRunnable task = playerHeartbeatTasks.remove(player.getUniqueId());
         if (task != null && !task.isCancelled()) {
             task.cancel();
+        }
+        if (player != null && player.isOnline()) {
+            player.stopSound("buckshot:heartbeat");
         }
     }
 
@@ -249,37 +209,31 @@ public class AudioManager {
 
         switch (itemType) {
             case "MAGNIFYING_GLASS" -> {
-                player.playSound(loc, Sound.BLOCK_RESPAWN_ANCHOR_CHARGE, 1.0f, 1.5f);
-                player.playSound(loc, Sound.BLOCK_BEACON_ACTIVATE, 0.5f, 1.5f);
+                player.playSound(loc, "buckshot:item_magnifying", 1.0f, 1.0f);
             }
             case "CIGARETTE" -> {
-                player.playSound(loc, Sound.ENTITY_GENERIC_BURN, 1.0f, 1.0f);
+                player.playSound(loc, "buckshot:item_cigarette", 1.0f, 1.0f);
             }
             case "BEER" -> {
-                player.playSound(loc, Sound.ENTITY_GENERIC_DRINK, 1.0f, 0.8f);
-                player.playSound(loc, Sound.ITEM_CROSSBOW_LOADING_START, 0.5f, 1.2f);
+                player.playSound(loc, "buckshot:item_beer", 1.0f, 1.0f);
             }
             case "HANDCUFFS" -> {
-                player.playSound(loc, Sound.BLOCK_CHAIN_PLACE, 1.0f, 1.0f);
+                player.playSound(loc, "buckshot:item_cuffs", 1.0f, 1.0f);
             }
             case "HANDSAW" -> {
-                player.playSound(loc, Sound.BLOCK_ANVIL_USE, 1.0f, 0.8f);
-                player.playSound(loc, Sound.BLOCK_METAL_BREAK, 0.5f, 1.5f);
+                player.playSound(loc, "buckshot:item_saw", 1.0f, 1.0f);
             }
             case "BURNER_PHONE" -> {
-                player.playSound(loc, Sound.BLOCK_NOTE_BLOCK_PLING, 1.0f, 1.5f);
-                player.playSound(loc, Sound.ENTITY_VEX_CHARGE, 0.5f, 1.0f);
+                player.playSound(loc, "buckshot:item_phone", 1.0f, 1.0f);
             }
             case "INVERTER" -> {
-                player.playSound(loc, Sound.BLOCK_BEACON_DEACTIVATE, 1.0f, 1.0f);
-                player.playSound(loc, Sound.BLOCK_END_PORTAL_SPAWN, 0.5f, 0.5f);
+                player.playSound(loc, "buckshot:item_inverter", 1.0f, 1.0f);
             }
             case "ADRENALINE" -> {
-                player.playSound(loc, Sound.ENTITY_ILLUSIONER_CAST_SPELL, 0.8f, 1.5f);
-                player.playSound(loc, Sound.ENTITY_BLAZE_HURT, 0.5f, 1.2f);
+                player.playSound(loc, "buckshot:item_phone", 1.0f, 1.0f);
             }
             case "EXPIRED_MEDICINE" -> {
-                player.playSound(loc, Sound.ENTITY_ZOMBIE_INFECT, 0.5f, 1.0f);
+                player.playSound(loc, "buckshot:item_medicine", 1.0f, 1.0f);
             }
         }
     }

@@ -1,126 +1,123 @@
-# Buckshot Roulette Plugin
+# ⚔️ Buckshot Roulette Plugin
 
-Plugin Minecraft Spigot/Paper untuk game Buckshot Roulette mode 10 Player Free-For-All.
+Plugin Minecraft Spigot/Paper yang mengimplementasikan ketegangan gameplay game **Buckshot Roulette** ke dalam server Minecraft (versi 1.21.x ke atas), mendukung hingga **10 Pemain Free-For-All** atau bermain solo melawan Bot AI.
 
-## 🎮 Fitur
+---
 
-### Sistem Game
-- **10 Pemain** dalam satu meja
-- **Turn-based** clockwise system
-- **Shotgun** dengan peluru Live (mati) dan Blank (selamat)
-- **Auto-reload** ketika peluru habis
-- **Timer** 30 detik per giliran
+## 🎮 Fitur Utama
 
-### Item Game
-| Item | Custom Model Data | Fungsi |
-|------|-------------------|--------|
-| 🔫 Shotgun (CROSSBOW) | 10001 | Tembak diri (Kanan) / Pilih Target (Kiri) |
-| 🔍 Kaca Pembesar (SPYGLASS) | 10002 | Lihat peluru berikutnya |
-| 🚬 Rokok (PAPER) | 10003 | +1 HP |
-| 🍺 Bir (HONEY_BOTTLE) | 10004 | Eject peluru saat ini |
-| 🔗 Borgol (IRON_INGOT) | 10005 | Skip 1 giliran target |
-| 🪚 Gergaji (IRON_AXE) | 10006 | Damage +2x |
+- **Sistem Turn-Based Melingkar**: Giliran berputar searah jarum jam di sekeliling meja arena.
+- **Shotgun Realistis**: Menggunakan sistem peluru *Live* (asli) dan *Blank* (kosong) yang dinamis.
+- **Bot AI Cerdas**: Bermain solo melawan Bot AI yang bisa Anda kendalikan gilirannya (jika Anda adalah host).
+- **Sistem Party**: Buat party, undang pemain online, dan mulai pertarungan multiplayer.
+- **Auto-Generate Arena**: Arena khusus akan otomatis dibuat di langit beserta tempat duduk melingkar untuk para pemain.
+- **Visual & Audio Imersif**: Menggunakan BossBar, ActionBar, Title Screen, partikel, serta efek suara khusus.
 
-### Sistem Party
-- `/br party create` - Buat party baru
-- `/br party invite <player>` - Undang pemain
-- `/br party accept` - Terima undangan
-- `/br party start` - Mulai game (Ketua)
-- `/br party kick <player>` - Kick pemain
-- `/br party leave` - Keluar dari party
-- `/br party info` - Lihat info party
+---
 
-### Sistem Arena
-- Auto-generate arena di langit
-- 10 posisi duduk melingkar
-- Restore player setelah game selesai
+## 🔍 Daftar Item & Custom Model Data (CMD)
 
-### Feedback Visual & Audio
-- **Title notifications** saat giliran berubah
-- **BossBar** untuk status game
-- **ActionBar** untuk info real-time
-- **Particle effects** untuk setiap aksi
-- **Sound effects** berbeda untuk Live/Blank
+Semua item kustom menggunakan item vanilla Minecraft yang dipadukan dengan **Custom Model Data** agar dapat terintegrasi dengan Resource Pack kustom.
 
-## 📋 Perintah
+| Nama Item | Material Dasar | Custom Model Data | Deskripsi / Fungsi |
+| :--- | :--- | :--- | :--- |
+| **🔫 Shotgun** | `CROSSBOW` | **10001** | Senjata utama. Klik Kiri untuk menembak target, Shift + Klik Kanan untuk menembak diri sendiri. |
+| **🔍 Kaca Pembesar** | `SPYGLASS` | **10002** | Mengintip jenis peluru berikutnya yang ada di dalam shotgun (Live atau Blank). |
+| **🚬 Rokok** | `PAPER` | **10003** | Memulihkan +1 HP (Heart). |
+| **🍺 Bir** | `HONEY_BOTTLE` | **10004** | Mengeluarkan (*eject*) peluru yang sedang aktif di shotgun tanpa menembakkannya. |
+| **🔗 Borgol** | `IRON_INGOT` | **10005** | Melewati (*skip*) giliran target pilihan selama 1 putaran. |
+| **🪚 Gergaji Tangan** | `IRON_AXE` | **10006** | Menggergaji shotgun agar tembakan berikutnya memberikan **Damage x2 (2 HP)**. |
+| **📱 HP Tersembunyi** | `BLAZE_ROD` | **10007** | Mendapatkan informasi tentang peluru di posisi acak di dalam shotgun. |
+| **🔄 Inverter** | `DAYLIGHT_DETECTOR` | **10008** | Mengubah jenis peluru aktif saat ini (Live menjadi Blank, atau sebaliknya). |
+| **💉 Adrenalin** | `BLAZE_POWDER` | **10009** | Mencuri salah satu item milik lawan dan langsung menggunakannya saat itu juga. |
+| **💊 Obat Kadaluarsa** | `FERMENTED_SPIDER_EYE` | **10010** | Efek untung-untungan: 50% peluang mendapatkan +2 HP, atau 50% peluang kehilangan -1 HP. |
 
-| Perintah | Deskripsi |
-|----------|-----------|
-| `/br help` | Tampilkan help menu |
-| `/br play` | Bergabung ke game |
-| `/br party create` | Buat party |
-| `/br party invite <player>` | Undang pemain |
-| `/br party accept` | Terima undangan |
-| `/br party start` | Mulai game |
-| `/br leave` | Keluar dari game |
-| `/br status` | Lihat status game |
-| `/br info` | Info plugin |
+---
 
-## 🔧 Requirement
+## 📥 Cara Mendapatkan Item di Game (In-Game)
 
-- **Minecraft**: 1.21.x (1.21.11)
-- **Java**: 21
-- **Server**: Spigot / Paper
+Ada 2 cara untuk mendapatkan item-item kustom di atas saat berada di dalam game Minecraft:
 
-## 📦 Build
+### Cara 1: Otomatis via Gameplay (Direkomendasikan)
+Item akan dibagikan secara otomatis ke dalam hotbar/inventory Anda setiap awal ronde permainan.
+1. Masuk ke game dengan mengetik `/br play` (untuk bermain vs Bot) atau `/br party start` (jika bermain multiplayer bersama party).
+2. Di setiap ronde baru, game akan mengacak item dan memasukkannya langsung ke inventori Anda sesuai aturan batas slot item.
 
-```bash
-mvn clean package
-```
+### Cara 2: Manual via Chat Command `/give`
 
-## 🎯 Mekanik Game
+Jika Anda adalah Operator (**OP**) server dan ingin melakukan uji coba/spawning item secara manual tanpa memulai game, silakan gunakan perintah `/give` sesuai dengan versi Minecraft yang Anda gunakan:
 
-1. **Game Start**: 1 pemain dipilih secara acak untuk mulai
-2. **Giliran Player**:
-   - Klik Kanan Shotgun → Tembak diri sendiri
-     - Blank → Dapat giliran lagi
-     - Live → -1 HP, giliran berpindah
-   - Klik Kiri Shotgun → Buka GUI pilih target
-     - Blank → Target aman, giliran berpindah
-     - Live → Target -1 HP (atau -2 dengan Gergaji)
-3. **Clockwise Rotation**: Giliran bergerak searah jarum jam
-4. **Skip System**: Pemain mati atau diborgol di-skip
-5. **Win Condition**: Tersisa 1 pemain
+#### 🔹 Untuk Minecraft 1.21.2 ke atas (termasuk 1.21.4+)
+Sejak versi 1.21.2, Mojang mengubah struktur komponen `custom_model_data` menjadi format objek/float array. Gunakan perintah ini:
+* **Mendapatkan Shotgun:**
+  `/give @s crossbow[custom_model_data={floats:[10001.0f]}]`
+* **Mendapatkan Kaca Pembesar:**
+  `/give @s spyglass[custom_model_data={floats:[10002.0f]}]`
+* **Mendapatkan Rokok:**
+  `/give @s paper[custom_model_data={floats:[10003.0f]}]`
+* **Mendapatkan Bir:**
+  `/give @s honey_bottle[custom_model_data={floats:[10004.0f]}]`
+* **Mendapatkan Borgol:**
+  `/give @s iron_ingot[custom_model_data={floats:[10005.0f]}]`
+* **Mendapatkan Gergaji Tangan:**
+  `/give @s iron_axe[custom_model_data={floats:[10006.0f]}]`
+* **Mendapatkan HP Tersembunyi (Burner Phone):**
+  `/give @s blaze_rod[custom_model_data={floats:[10007.0f]}]`
+* **Mendapatkan Inverter:**
+  `/give @s daylight_detector[custom_model_data={floats:[10008.0f]}]`
+* **Mendapatkan Adrenalin:**
+  `/give @s blaze_powder[custom_model_data={floats:[10009.0f]}]`
+* **Mendapatkan Obat Kadaluarsa:**
+  `/give @s fermented_spider_eye[custom_model_data={floats:[10010.0f]}]`
 
-## 🎨 Custom Model Data
+#### 🔹 Untuk Minecraft 1.20.5 s.d 1.21.1
+Pada rentang versi ini, Anda bisa menggunakan format integer langsung yang lebih sederhana:
+* **Mendapatkan Kaca Pembesar:** `/give @s spyglass[custom_model_data=10002]`
+* **Mendapatkan item lainnya:** Ganti nama item dan angka di ujungnya (misal: `crossbow[custom_model_data=10001]`).
 
-Item game menggunakan Custom Model Data untuk integrasi dengan resource pack:
-- `10001` - Shotgun
-- `10002` - Kaca Pembesar
-- `10003` - Rokok
-- `10004` - Bir
-- `10005` - Borgol
-- `10006` - Gergaji Tangan
+#### 🔹 Untuk Minecraft 1.20.4 ke bawah (NBT Tag)
+Jika menggunakan server versi lama, gunakan format kurung kurawal NBT:
+* **Mendapatkan Kaca Pembesar:** `/give @s spyglass{CustomModelData:10002}`
 
-## 📁 Struktur Project
+---
 
-```
-src/main/java/com/buckshot/
-├── BuckshotRoulette.java      # Main plugin class
-├── commands/
-│   └── MainCommand.java      # Command handler
-├── game/
-│   ├── BuckshotGame.java     # Game logic
-│   ├── BuckshotPlayer.java   # Player data
-│   └── GameManager.java      # Game management
-├── gui/
-│   └── TargetGUI.java        # Target selection GUI
-├── listeners/
-│   ├── InteractListener.java # Item interaction
-│   ├── GUIListener.java     # GUI click handling
-│   ├── MoveListener.java    # Prevent movement
-│   └── DeathListener.java   # Handle death
-└── utils/
-    ├── ArenaManager.java    # Arena generation
-    ├── BossBarManager.java  # BossBar handling
-    ├── ActionBarManager.java # ActionBar sending
-    └── ItemBuilder.java     # Item creation helper
-```
+## 📋 Daftar Perintah (Commands)
 
-## ⚙️ Konfigurasi
+Gunakan alias `/buckshot` atau shortcut `/br` di chat Minecraft Anda:
 
-Plugin ini auto-configure. Untuk customisasi lebih lanjut, edit config.yml (jika diperlukan).
+### Perintah Umum
+- `/br help` - Menampilkan menu bantuan dan daftar perintah yang tersedia.
+- `/br play` - Bergabung ke antrean game (jika solo, otomatis bermain dengan 1 Bot AI).
+- `/br play <jumlah_bot>` - Memulai permainan solo melawan Bot AI dengan jumlah tertentu (1 s.d 9 bot).
+- `/br leave` - Keluar dari game aktif atau membatalkan antrean.
+- `/br status` - Melihat status permainan yang sedang aktif.
+- `/br info` - Informasi seputar versi dan pembuat plugin.
 
-## 📜 License
+### Perintah Party (Multiplayer)
+- `/br party create` - Membuat party baru (Anda otomatis menjadi ketua/host).
+- `/br party invite <player>` - Mengundang pemain lain ke party Anda.
+- `/br party registerall` - Mengundang seluruh pemain online untuk bergabung ke party Anda.
+- `/br party accept` - Menerima undangan party yang masuk.
+- `/br party start` - Memulai permainan Buckshot Roulette bersama anggota party (Hanya untuk ketua party).
+- `/br party kick <player>` - Mengeluarkan pemain dari party (Hanya untuk ketua party).
+- `/br party leave` - Keluar dari party saat ini.
+- `/br party info` - Melihat anggota party dan status saat ini.
 
-This project is for educational purposes.
+### Perintah Admin / Pengaturan Game
+- `/br stop` - Menghentikan permainan Anda secara paksa.
+- `/br stop all` - Menghentikan semua game aktif di server (Khusus Admin/OP).
+- `/br sethearts <ronde1> <ronde2> <ronde3>` - Mengatur batas maksimal nyawa (*health*) pemain di setiap ronde (Contoh: `/br sethearts 3 5 4`).
+- `/br botcontrol` - Mengaktifkan/menonaktifkan mode Kontrol Bot. Jika aktif, Anda dapat menggerakkan langkah bot secara manual.
+- `/br control` - Membuka kembali GUI Panel Kontrol Bot.
+
+---
+
+## 🔧 Panduan Build (Kompilasi)
+
+Jika Anda ingin melakukan kompilasi plugin dari source code:
+1. Pastikan Anda memiliki **Java 21** dan **Maven** yang terinstal di komputer.
+2. Jalankan perintah di terminal / command prompt:
+   ```bash
+   mvn clean package
+   ```
+3. File JAR hasil build akan berada di folder `target/BuckshotRoulette-1.0.0.jar`. Salin file tersebut ke folder `plugins` server Spigot/Paper Anda.

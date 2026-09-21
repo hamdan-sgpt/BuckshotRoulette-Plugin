@@ -46,9 +46,13 @@ public class MainCommand implements CommandExecutor, TabCompleter {
             case "party" -> handleParty(player, args);
             case "start" -> handleStart(player);
             case "leave" -> handleLeave(player);
+            case "stop", "forcestop" -> handleStop(player, args);
             case "status" -> handleStatus(player);
             case "info" -> sendInfo(player);
             case "testbot" -> handleTestBot(player, args);
+            case "sethearts", "hearts" -> handleSetHearts(player, args);
+            case "botcontrol", "bot", "controlbot" -> handleBotControl(player);
+            case "control" -> handleControl(player);
             default -> player.sendMessage("§cUnknown command! Gunakan /br help");
         }
 
@@ -62,12 +66,127 @@ public class MainCommand implements CommandExecutor, TabCompleter {
         player.sendMessage("§e/br play <jumlah_bot> §7- Main vs bot (1-9 bot)");
         player.sendMessage("§e/br play §7- Bergabung ke game (otomatis 1 bot)");
         player.sendMessage("§e/br party create §7- Buat party baru");
-        player.sendMessage("§e/br party invite <player> §7- Undang pemain");
+        player.sendMessage("§e/br party registerall §7- Undang semua pemain online");
+        player.sendMessage("§e/br party invite <player> §7- Undang satu pemain");
         player.sendMessage("§e/br party accept §7- Terima undangan");
         player.sendMessage("§e/br party start §7- Mulai game (Ketua)");
         player.sendMessage("§e/br leave §7- Keluar dari game");
+        player.sendMessage("§e/br stop §7- Hentikan game secara paksa");
+        if (player.isOp() || player.hasPermission("buckshot.admin")) {
+            player.sendMessage("§c/br stop all §7- Hentikan semua game aktif (Admin)");
+        }
         player.sendMessage("§e/br status §7- Lihat status game");
+        player.sendMessage("§e/br sethearts <r1> <r2> <r3> §7- Atur heart per ronde");
+        player.sendMessage("§e/br botcontrol §7- Mengendalikan langkah bot (Host)");
+        player.sendMessage("§e/br control §7- Buka kembali Panel Kontrol Bot");
         player.sendMessage("§6═══════════════════════════════════════");
+    }
+
+    private void handleSetHearts(Player player, String[] args) {
+        if (args.length < 4) {
+            player.sendMessage("§cUsage: /br sethearts <ronde1> <ronde2> <ronde3>");
+            player.sendMessage("§7Contoh: /br sethearts 3 5 4");
+            return;
+        }
+
+        try {
+            int r1 = Integer.parseInt(args[1]);
+            int r2 = Integer.parseInt(args[2]);
+            int r3 = Integer.parseInt(args[3]);
+
+            if (r1 < 1 || r1 > 10 || r2 < 1 || r2 > 10 || r3 < 1 || r3 > 10) {
+                player.sendMessage("§c⚠ Jumlah heart harus di antara 1 dan 10 per ronde!");
+                return;
+            }
+
+            int[] hearts = new int[]{r1, r2, r3};
+            BuckshotRoulette.getInstance().getGameManager().setCustomHearts(player.getUniqueId(), hearts);
+            player.sendMessage("§a✅ Berhasil mengatur heart per ronde: ");
+            player.sendMessage("§7Ronde 1: §e" + r1 + " HP");
+            player.sendMessage("§7Ronde 2: §e" + r2 + " HP");
+            player.sendMessage("§7Ronde 3: §e" + r3 + " HP");
+            player.sendMessage("§7Pengaturan ini akan diterapkan pada game berikutnya yang kamu buat.");
+
+        } catch (NumberFormatException e) {
+            player.sendMessage("§c⚠ Harap masukkan angka yang valid!");
+        }
+    }
+
+    private void handleBotControl(Player player) {
+        com.buckshot.game.BuckshotGame game = BuckshotRoulette.getInstance().getGameManager().getPlayerGame(player);
+        if (game == null) {
+            player.sendMessage("§c⚠ Kamu tidak sedang berada di dalam game!");
+            return;
+        }
+
+        if (game.getHost() == null || !game.getHost().getUuid().equals(player.getUniqueId())) {
+            player.sendMessage("§c⚠ Hanya pembuat game (Host) yang bisa mengaktifkan mode ini!");
+            return;
+        }
+
+        game.setControlBots(!game.isControlBots());
+        if (game.isControlBots()) {
+            player.sendMessage("§a[⚙] Mode Kontrol Bot AKTIF! Anda akan mengendalikan setiap langkah bot saat gilirannya.");
+        } else {
+            player.sendMessage("§c[⚙] Mode Kontrol Bot NON-AKTIF! Bot akan bermain otomatis dengan AI.");
+        }
+    }
+
+    private void handleControl(Player player) {
+        com.buckshot.game.BuckshotGame game = BuckshotRoulette.getInstance().getGameManager().getPlayerGame(player);
+        if (game == null) {
+            player.sendMessage("§c⚠ Kamu tidak sedang berada di dalam game!");
+            return;
+        }
+
+        if (game.getHost() == null || !game.getHost().getUuid().equals(player.getUniqueId())) {
+            player.sendMessage("§c⚠ Hanya pembuat game (Host) yang bisa menggunakan command ini!");
+            return;
+        }
+
+        com.buckshot.game.BuckshotPlayer bot = game.getCurrentPlayer();
+        if (bot == null || !bot.isBot()) {
+            player.sendMessage("§c⚠ Saat ini bukan giliran Bot!");
+            return;
+        }
+
+        com.buckshot.gui.TargetGUI.openBotControlPanel(player, bot);
+    }
+
+    private void handleStop(Player player, String[] args) {
+        if (BuckshotRoulette.getInstance() == null) {
+            player.sendMessage("§c⚠ Plugin belum siap!");
+            return;
+        }
+
+        // Check if player is admin/OP for special stop options
+        boolean isAdmin = player.isOp() || player.hasPermission("buckshot.admin");
+
+        if (isAdmin && args.length >= 2 && args[1].equalsIgnoreCase("all")) {
+            int gameCount = BuckshotRoulette.getInstance().getGameManager().getActiveGameCount();
+            if (gameCount == 0) {
+                player.sendMessage("§c⚠ Tidak ada game aktif saat ini.");
+                return;
+            }
+            BuckshotRoulette.getInstance().getGameManager().endAllGames();
+            player.sendMessage("§a✅ Berhasil menghentikan semua game aktif (" + gameCount + " game).");
+            return;
+        }
+
+        // Standard stop for player's own game
+        BuckshotGame game = BuckshotRoulette.getInstance().getGameManager().getPlayerGame(player);
+        if (game == null) {
+            if (isAdmin) {
+                player.sendMessage("§c⚠ Kamu tidak sedang bermain. Gunakan '/br stop all' untuk menghentikan semua game.");
+            } else {
+                player.sendMessage("§c⚠ Kamu tidak sedang dalam game!");
+            }
+            return;
+        }
+
+        game.broadcastToPlayers("§c⚠ Game dihentikan secara paksa oleh " + player.getName() + "!");
+        game.endGame();
+        player.sendMessage("§a✅ Game berhasil dihentikan paksa!");
     }
 
     private void handlePlay(Player player, String[] args) {
@@ -154,7 +273,8 @@ public class MainCommand implements CommandExecutor, TabCompleter {
                 kickFromParty(player, args[2]);
             }
             case "leave" -> leaveParty(player);
-            default -> player.sendMessage("§cUnknown party action! Available: create, invite, accept, start, info, kick, leave");
+            case "registerall" -> registerAllPlayers(player);
+            default -> player.sendMessage("§cUnknown party action! Available: create, invite, accept, start, info, kick, leave, registerall");
         }
     }
 
@@ -244,7 +364,8 @@ public class MainCommand implements CommandExecutor, TabCompleter {
         Party party = new Party(uuid, player.getName());
         parties.put(uuid, party);
         player.sendMessage("§a✅ Party dibuat! Kamu adalah ketua.");
-        player.sendMessage("§7Gunakan §e/br party invite <player> §7untuk mengundang pemain.");
+        player.sendMessage("§7Gunakan §e/br party registerall §7untuk mengundang semua pemain sekaligus!");
+        player.sendMessage("§7Atau §e/br party invite <player> §7untuk mengundang satu per satu.");
         player.sendMessage("§7Party memerlukan minimal 2 pemain. Party bisa menampung hingga 10 pemain.");
     }
 
@@ -405,6 +526,86 @@ public class MainCommand implements CommandExecutor, TabCompleter {
         BuckshotRoulette.getInstance().getGameManager().createGame(players);
     }
 
+    private void registerAllPlayers(Player leader) {
+        UUID leaderUuid = leader.getUniqueId();
+        Party party = parties.get(leaderUuid);
+
+        if (party == null) {
+            leader.sendMessage("§c⚠ Kamu tidak punya party! Buat dulu dengan /br party create");
+            return;
+        }
+
+        if (!party.getLeader().equals(leader.getName())) {
+            leader.sendMessage("§c⚠ Hanya ketua party yang bisa menggunakan command ini!");
+            return;
+        }
+
+        if (party.getMembers().size() >= 10) {
+            leader.sendMessage("§c⚠ Party sudah penuh (max 10 players)!");
+            return;
+        }
+
+        int slotsAvailable = 10 - party.getMembers().size();
+        List<Player> invitedPlayers = new ArrayList<>();
+        List<String> skippedPlayers = new ArrayList<>();
+
+        for (Player target : Bukkit.getOnlinePlayers()) {
+            // Skip self
+            if (target.equals(leader)) continue;
+
+            // Skip if already in party
+            if (party.getMembers().contains(target.getName())) continue;
+
+            // Skip if already invited by someone else
+            UUID existingInvite = partyInvites.get(target.getUniqueId());
+            if (existingInvite != null && !existingInvite.equals(leaderUuid)) continue;
+
+            // Check if party is full
+            if (invitedPlayers.size() >= slotsAvailable) {
+                skippedPlayers.add(target.getName() + " §7(party penuh)");
+                continue;
+            }
+
+            // Send invite and add to party directly
+            partyInvites.put(target.getUniqueId(), leaderUuid);
+            party.addMember(target.getName());
+            invitedPlayers.add(target);
+
+            target.sendMessage("§e📨 Kamu diundang ke party oleh §c" + leader.getName());
+            target.sendMessage("§7Ketik §e/br party info §7untuk melihat party.");
+        }
+
+        // Build result message
+        leader.sendMessage("§a═══════════════════════════════════════");
+        leader.sendMessage("§e§l📋 REGISTER ALL RESULT");
+        leader.sendMessage("§a═══════════════════════════════════════");
+
+        if (!invitedPlayers.isEmpty()) {
+            leader.sendMessage("§a✅ Berhasil diundang §e" + invitedPlayers.size() + " §apemain:");
+            for (Player p : invitedPlayers) {
+                leader.sendMessage("§a  ✓ §f" + p.getName());
+            }
+        } else {
+            leader.sendMessage("§e⚠ Tidak ada pemain yang bisa diundang.");
+        }
+
+        if (!skippedPlayers.isEmpty()) {
+            leader.sendMessage("§7───────────────────────");
+            leader.sendMessage("§c⚠ Dilewati §7(" + skippedPlayers.size() + "):");
+            for (String skipped : skippedPlayers) {
+                leader.sendMessage("§c  ✗ §f" + skipped);
+            }
+        }
+
+        leader.sendMessage("§a═══════════════════════════════════════");
+        leader.sendMessage("§7Party sekarang: §a" + party.getMembers().size() + "/10 §7anggota");
+        if (party.getMembers().size() >= 2) {
+            leader.sendMessage("§a✅ Siap memulai! Gunakan §e/br party start");
+        } else {
+            leader.sendMessage("§e⚠ Butuh minimal 2 pemain untuk memulai.");
+        }
+    }
+
     private void showPartyInfo(Player player) {
         UUID uuid = player.getUniqueId();
 
@@ -519,9 +720,15 @@ public class MainCommand implements CommandExecutor, TabCompleter {
         List<String> completions = new ArrayList<>();
 
         if (args.length == 1) {
-            completions.addAll(Arrays.asList("help", "play", "party", "start", "leave", "status", "info", "testbot"));
+            completions.addAll(Arrays.asList("help", "play", "party", "start", "leave", "stop", "forcestop", "status", "info", "testbot", "sethearts", "hearts", "botcontrol", "control"));
+        } else if (args.length == 2 && (args[0].equalsIgnoreCase("stop") || args[0].equalsIgnoreCase("forcestop"))) {
+            if (sender.isOp() || sender.hasPermission("buckshot.admin")) {
+                completions.add("all");
+            }
         } else if (args.length == 2 && args[0].equalsIgnoreCase("party")) {
-            completions.addAll(Arrays.asList("create", "invite", "accept", "start", "info", "kick", "leave"));
+            completions.addAll(Arrays.asList("create", "invite", "accept", "start", "info", "kick", "leave", "registerall"));
+        } else if (args.length >= 2 && args.length <= 4 && (args[0].equalsIgnoreCase("sethearts") || args[0].equalsIgnoreCase("hearts"))) {
+            completions.addAll(Arrays.asList("3", "4", "5", "6", "7", "8"));
         } else if (args.length == 3 && args[0].equalsIgnoreCase("party") && args[1].equalsIgnoreCase("invite")) {
             // Return online players
             Player senderPlayer = (Player) sender;

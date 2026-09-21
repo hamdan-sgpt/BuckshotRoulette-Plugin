@@ -1,0 +1,72 @@
+{
+	"format_version": "1.12.0",
+	"minecraft:geometry": [
+		{
+			"description": {
+				"identifier": "geometry.roulette_table",
+				"texture_width": 128,
+				"texture_height": 128,
+				"visible_bounds_width": 8,
+				"visible_bounds_height": 3,
+				"visible_bounds_offset": [0, 1, 0]
+			},
+			"bones": [
+				{
+					"name": "root",
+					"pivot": [0, 0, 0]
+				},
+				{
+					"name": "table_legs",
+					"parent": "root",
+					"pivot": [0, 0, 0],
+					"cubes": [
+						{"name": "leg_left_base", "origin": [-24, 0, -10], "size": [8, 2, 20], "uv": [0, 64]},
+						{"name": "leg_left_pillar", "origin": [-22, 2, -6], "size": [4, 10, 12], "uv": [36, 64]},
+						{"name": "leg_right_base", "origin": [16, 0, -10], "size": [8, 2, 20], "uv": [0, 64]},
+						{"name": "leg_right_pillar", "origin": [18, 2, -6], "size": [4, 10, 12], "uv": [36, 64]},
+						{"name": "center_crossbeam", "origin": [-18, 6, -2], "size": [36, 3, 4], "uv": [0, 86]}
+					]
+				},
+				{
+					"name": "table_top",
+					"parent": "root",
+					"pivot": [0, 12, 0],
+					"cubes": [
+						{"name": "main_slab", "origin": [-36, 12, -18], "size": [72, 2, 36], "uv": [0, 0]},
+						{"name": "steel_rim_north", "origin": [-37, 12, -19], "size": [74, 3, 2], "uv": [0, 38]},
+						{"name": "steel_rim_south", "origin": [-37, 12, 17], "size": [74, 3, 2], "uv": [0, 38]},
+						{"name": "steel_rim_west", "origin": [-37, 12, -17], "size": [2, 3, 34], "uv": [0, 43]},
+						{"name": "steel_rim_east", "origin": [35, 12, -17], "size": [2, 3, 34], "uv": [0, 43]}
+					]
+				},
+				{
+					"name": "center_gun_cradle",
+					"parent": "table_top",
+					"pivot": [0, 14, 0],
+					"cubes": [
+						{"name": "cradle_mat", "origin": [-12, 14, -4], "size": [24, 0.2, 8], "uv": [68, 64]},
+						{"name": "cradle_pin_left", "origin": [-8, 14.2, -1], "size": [1.5, 1.2, 2], "uv": [68, 73]},
+						{"name": "cradle_pin_right", "origin": [6.5, 14.2, -1], "size": [1.5, 1.2, 2], "uv": [68, 73]}
+					]
+				},
+				{
+					"name": "player_trays_10_seats",
+					"parent": "table_top",
+					"pivot": [0, 14, 0],
+					"cubes": [
+						{"name": "seat_1_north", "origin": [-33, 14, -16], "size": [14, 0.2, 6], "uv": [0, 93]},
+						{"name": "seat_2_north", "origin": [-16, 14, -16], "size": [14, 0.2, 6], "uv": [0, 93]},
+						{"name": "seat_3_north", "origin": [2, 14, -16], "size": [14, 0.2, 6], "uv": [0, 93]},
+						{"name": "seat_4_north", "origin": [19, 14, -16], "size": [14, 0.2, 6], "uv": [0, 93]},
+						{"name": "seat_5_east", "origin": [27, 14, -6], "size": [6, 0.2, 12], "uv": [40, 93]},
+						{"name": "seat_6_south", "origin": [19, 14, 10], "size": [14, 0.2, 6], "uv": [0, 93]},
+						{"name": "seat_7_south", "origin": [2, 14, 10], "size": [14, 0.2, 6], "uv": [0, 93]},
+						{"name": "seat_8_south", "origin": [-16, 14, 10], "size": [14, 0.2, 6], "uv": [0, 93]},
+						{"name": "seat_9_south", "origin": [-33, 14, 10], "size": [14, 0.2, 6], "uv": [0, 93]},
+						{"name": "seat_10_west", "origin": [-33, 14, -6], "size": [6, 0.2, 12], "uv": [40, 93]}
+					]
+				}
+			]
+		}
+	]
+}

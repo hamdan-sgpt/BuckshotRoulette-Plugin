@@ -89,7 +89,7 @@ public class ItemBuilder {
             .name("§c§l🔫 SHOTGUN")
             .lore(
                 "§7━━━━━━━━━━━━━━━━━━━━━",
-                "§f⚫ §7Klik Kanan: §aTembak Diri",
+                "§f⚫ §7Shift + Klik Kanan: §aTembak Diri",
                 "§f⚪ §7Klik Kiri: §6Pilih Target",
                 "§7━━━━━━━━━━━━━━━━━━━━━",
                 "§8Pump-action shotgun"
