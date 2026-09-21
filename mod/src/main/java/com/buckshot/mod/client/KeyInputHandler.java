@@ -42,4 +42,27 @@ public class KeyInputHandler {
             }
         }
     }
+
+    @SubscribeEvent
+    public static void onMovementInput(net.minecraftforge.client.event.MovementInputUpdateEvent event) {
+        if (com.buckshot.mod.client.gui.CRTHudOverlay.isMatchActive()) {
+            var input = event.getInput();
+            input.forwardImpulse = 0.0F;
+            input.leftImpulse = 0.0F;
+            input.up = false;
+            input.down = false;
+            input.left = false;
+            input.right = false;
+            input.jumping = false;
+            input.shiftKeyDown = false;
+        }
+    }
+
+    @SubscribeEvent
+    public static void onComputeFov(net.minecraftforge.client.event.ComputeFovModifierEvent event) {
+        if (com.buckshot.mod.client.gui.CRTHudOverlay.isMatchActive()) {
+            // Keep normal camera FOV - absolutely no zooming during the match
+            event.setNewFovModifier(1.0F);
+        }
+    }
 }

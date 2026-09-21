@@ -18,9 +18,30 @@ import software.bernie.geckolib.core.animation.AnimationController;
 import software.bernie.geckolib.core.animation.RawAnimation;
 import software.bernie.geckolib.util.GeckoLibUtil;
 
+import net.minecraft.world.phys.AABB;
+
 import java.util.*;
 
 public class RouletteTableBlockEntity extends BlockEntity implements GeoBlockEntity {
+    // 10 seat tray coordinates relative to table center (0.5, 0.5)
+    // Derived from roulette_table.geo.json bone 'player_trays_10_seats'
+    public static final double[][] SEAT_OFFSETS = {
+        // Seat 0..3: North side (X = -26, -9, +9, +26; Z = -13 in Blockbench units -> / 16.0)
+        { -1.625, -0.8125, 180.0 },
+        { -0.5625, -0.8125, 180.0 },
+        {  0.5625, -0.8125, 180.0 },
+        {  1.625, -0.8125, 180.0 },
+        // Seat 4: East side (X = +30, Z = 0)
+        {  1.875,  0.0,    -90.0 },
+        // Seat 5..8: South side (X = +26, +9, -9, -26; Z = +13)
+        {  1.625,  0.8125,   0.0 },
+        {  0.5625,  0.8125,   0.0 },
+        { -0.5625,  0.8125,   0.0 },
+        { -1.625,  0.8125,   0.0 },
+        // Seat 9: West side (X = -30, Z = 0)
+        { -1.875,  0.0,     90.0 }
+    };
+
     private static final Set<RouletteTableBlockEntity> ACTIVE_TABLES = Collections.newSetFromMap(new WeakHashMap<>());
 
     public static Collection<RouletteTableBlockEntity> getActiveTables() {
@@ -217,5 +238,10 @@ public class RouletteTableBlockEntity extends BlockEntity implements GeoBlockEnt
     @Override
     public void handleUpdateTag(CompoundTag tag) {
         load(tag);
+    }
+
+    @Override
+    public AABB getRenderBoundingBox() {
+        return new AABB(worldPosition).inflate(3.5, 2.0, 3.5);
     }
 }

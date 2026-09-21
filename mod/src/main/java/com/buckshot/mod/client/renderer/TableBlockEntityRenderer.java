@@ -16,24 +16,8 @@ import software.bernie.geckolib.renderer.GeoBlockRenderer;
 
 public class TableBlockEntityRenderer extends GeoBlockRenderer<RouletteTableBlockEntity> {
 
-    // 10 seat tray coordinates relative to table center (0.5, 0.5)
-    // Derived from roulette_table.geo.json bone 'player_trays_10_seats'
-    private static final double[][] SEAT_OFFSETS = {
-        // Seat 0..3: North side (X = -26, -9, +9, +26; Z = -13 in Blockbench units -> / 16.0)
-        { -1.625, -0.8125, 180.0 },
-        { -0.5625, -0.8125, 180.0 },
-        {  0.5625, -0.8125, 180.0 },
-        {  1.625, -0.8125, 180.0 },
-        // Seat 4: East side (X = +30, Z = 0)
-        {  1.875,  0.0,    -90.0 },
-        // Seat 5..8: South side (X = +26, +9, -9, -26; Z = +13)
-        {  1.625,  0.8125,   0.0 },
-        {  0.5625,  0.8125,   0.0 },
-        { -0.5625,  0.8125,   0.0 },
-        { -1.625,  0.8125,   0.0 },
-        // Seat 9: West side (X = -30, Z = 0)
-        { -1.875,  0.0,     90.0 }
-    };
+    // 10 seat tray coordinates referenced from RouletteTableBlockEntity
+    public static final double[][] SEAT_OFFSETS = RouletteTableBlockEntity.SEAT_OFFSETS;
 
     public TableBlockEntityRenderer(BlockEntityRendererProvider.Context context) {
         super(new TableBlockModel());

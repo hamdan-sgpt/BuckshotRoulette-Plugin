@@ -24,7 +24,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.*;
 
 public class RouletteTableBlock extends BaseEntityBlock {
-    protected static final VoxelShape SHAPE = box(0.0D, 0.0D, 0.0D, 16.0D, 14.0D, 16.0D);
+    protected static final VoxelShape SHAPE = box(-28.0D, 0.0D, -10.0D, 44.0D, 14.0D, 26.0D);
 
     // Track players currently queued at the table (up to 10 players)
     private static final List<ServerPlayer> QUEUED_PLAYERS = new ArrayList<>();
@@ -45,51 +45,65 @@ public class RouletteTableBlock extends BaseEntityBlock {
 
     @Override
     public InteractionResult use(BlockState state, Level level, BlockPos pos, Player player, InteractionHand hand, BlockHitResult hit) {
+        if (hand != InteractionHand.MAIN_HAND) {
+            return InteractionResult.PASS;
+        }
+
         if (!level.isClientSide && player instanceof ServerPlayer serverPlayer) {
-            // Check if player is Admin / Operator (hasPermissions(2))
+            BuckshotGameSession session = GameManager.getSessionAtTable(pos);
+
+            // In an active match: table click interacts with shotgun / tray items
+            if (session != null && session.isActive()) {
+                // If operator/admin is crouching (Shift+RightClick), allow opening Admin Control Panel
+                if (serverPlayer.hasPermissions(2) && serverPlayer.isShiftKeyDown()) {
+                    openAdminPanel(serverPlayer, pos, session, level);
+                    return InteractionResult.SUCCESS;
+                }
+
+                // Table click interaction (shotgun cradle pickup/return or seat tray item consumption)
+                return session.handleTableClick(serverPlayer, hit);
+            }
+
+            // Match not active: Admin opens Control Panel
             if (serverPlayer.hasPermissions(2)) {
-                RouletteTableBlockEntity te = null;
-                if (level.getBlockEntity(pos) instanceof RouletteTableBlockEntity tableEntity) {
-                    te = tableEntity;
-                }
-                int items = te != null ? te.getItemsPerRound() : 2;
-                int hp = te != null ? te.getStartingHp() : 3;
-                int rounds = te != null ? te.getMaxRounds() : 3;
-                boolean allowSolo = te == null || te.isAllowSolo();
-
-                BuckshotGameSession session = GameManager.getSessionAtTable(pos);
-                boolean isActive = session != null && session.isActive();
-
-                // Find nearby players within 16 blocks
-                List<ServerPlayer> nearby = level.getEntitiesOfClass(ServerPlayer.class, new AABB(pos).inflate(16));
-                List<com.buckshot.mod.network.packet.OpenAdminPanelPacket.PlayerEntry> playerEntries = new ArrayList<>();
-                for (ServerPlayer p : nearby) {
-                    double dist = Math.sqrt(p.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5));
-                    boolean enrolled = (session != null && session.getPlayers().contains(p)) || (nearby.indexOf(p) < 10);
-                    playerEntries.add(new com.buckshot.mod.network.packet.OpenAdminPanelPacket.PlayerEntry(
-                            p.getUUID(), p.getName().getString(), enrolled, Math.round(dist * 10.0) / 10.0
-                    ));
-                }
-
-                com.buckshot.mod.network.BuckshotNetwork.sendToPlayer(new com.buckshot.mod.network.packet.OpenAdminPanelPacket(
-                        pos, isActive, items, hp, rounds, allowSolo, playerEntries
-                ), serverPlayer);
-
+                openAdminPanel(serverPlayer, pos, session, level);
                 return InteractionResult.SUCCESS;
             }
 
-            // Non-admin player interaction
-            BuckshotGameSession session = GameManager.getSessionAtTable(pos);
-            if (session != null && session.isActive()) {
-                player.sendSystemMessage(Component.literal("§e[Roulette Table] §cMatch in progress! Round " + session.getRound() + "/" + session.getMaxRounds() + ", Alive: " + session.getAliveCount()));
-            } else {
-                List<ServerPlayer> nearby = level.getEntitiesOfClass(ServerPlayer.class, new AABB(pos).inflate(10));
-                player.sendSystemMessage(Component.literal("§e[Roulette Table Lobby] §fFound §a" + Math.min(10, nearby.size()) + "/10 players §fnearby."));
-                player.sendSystemMessage(Component.literal("§7Waiting for an §eOperator/Admin §7to open the Control Panel and start the match."));
-            }
+            // Non-admin player interaction when match is not active
+            List<ServerPlayer> nearby = level.getEntitiesOfClass(ServerPlayer.class, new AABB(pos).inflate(10));
+            player.sendSystemMessage(Component.literal("§e[Roulette Table Lobby] §fFound §a" + Math.min(10, nearby.size()) + "/10 players §fnearby."));
+            player.sendSystemMessage(Component.literal("§7Waiting for an §eOperator/Admin §7to open the Control Panel and start the match."));
             return InteractionResult.SUCCESS;
         }
         return InteractionResult.sidedSuccess(level.isClientSide);
+    }
+
+    private void openAdminPanel(ServerPlayer serverPlayer, BlockPos pos, BuckshotGameSession session, Level level) {
+        RouletteTableBlockEntity te = null;
+        if (level.getBlockEntity(pos) instanceof RouletteTableBlockEntity tableEntity) {
+            te = tableEntity;
+        }
+        int items = te != null ? te.getItemsPerRound() : 2;
+        int hp = te != null ? te.getStartingHp() : 3;
+        int rounds = te != null ? te.getMaxRounds() : 3;
+        boolean allowSolo = te == null || te.isAllowSolo();
+        boolean isActive = session != null && session.isActive();
+
+        // Find nearby players within 16 blocks
+        List<ServerPlayer> nearby = level.getEntitiesOfClass(ServerPlayer.class, new AABB(pos).inflate(16));
+        List<com.buckshot.mod.network.packet.OpenAdminPanelPacket.PlayerEntry> playerEntries = new ArrayList<>();
+        for (ServerPlayer p : nearby) {
+            double dist = Math.sqrt(p.distanceToSqr(pos.getX() + 0.5, pos.getY() + 0.5, pos.getZ() + 0.5));
+            boolean enrolled = (session != null && session.getPlayers().contains(p)) || (nearby.indexOf(p) < 10);
+            playerEntries.add(new com.buckshot.mod.network.packet.OpenAdminPanelPacket.PlayerEntry(
+                    p.getUUID(), p.getName().getString(), enrolled, Math.round(dist * 10.0) / 10.0
+            ));
+        }
+
+        com.buckshot.mod.network.BuckshotNetwork.sendToPlayer(new com.buckshot.mod.network.packet.OpenAdminPanelPacket(
+                pos, isActive, items, hp, rounds, allowSolo, playerEntries
+        ), serverPlayer);
     }
 
     @Nullable

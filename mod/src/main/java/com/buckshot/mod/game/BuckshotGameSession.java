@@ -101,6 +101,12 @@ public class BuckshotGameSession {
         startRound(1);
     }
 
+    private final Map<UUID, SeatLocation> playerSeatLocations = new HashMap<>();
+
+    public SeatLocation getPlayerSeatLocation(UUID playerId) {
+        return playerSeatLocations.get(playerId);
+    }
+
     public void teleportPlayersToSeats() {
         if (tablePos == null || serverLevel == null) return;
         for (int i = 0; i < players.size(); i++) {
@@ -108,15 +114,16 @@ public class BuckshotGameSession {
             if (!isAlive(p)) continue;
             int seatIndex = getPlayerSeatIndex(i);
             SeatLocation loc = getSeatCoordinates(tablePos, seatIndex);
+            playerSeatLocations.put(p.getUUID(), loc);
             p.teleportTo(serverLevel, loc.x(), loc.y(), loc.z(), loc.yaw(), loc.pitch());
-
-            p.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 20 * 60 * 60, 255, false, false, false));
-            p.addEffect(new MobEffectInstance(MobEffects.JUMP, 20 * 60 * 60, 128, false, false, false));
+            p.setDeltaMovement(0, 0, 0);
+            // No slowness effect! Player movement input is cancelled cleanly client-side.
         }
     }
 
     public void releasePlayer(ServerPlayer p) {
         if (p != null) {
+            playerSeatLocations.remove(p.getUUID());
             p.removeEffect(MobEffects.MOVEMENT_SLOWDOWN);
             p.removeEffect(MobEffects.JUMP);
         }
@@ -152,6 +159,9 @@ public class BuckshotGameSession {
         for (ServerPlayer p : players) {
             if (p != null) {
                 p.getInventory().clearContent();
+                BuckshotNetwork.sendToPlayer(new SyncGameSessionPacket(
+                        0, 3, 0, 0, false, false, 0, "Match Ended", 0
+                ), p);
             }
         }
     }
@@ -188,14 +198,13 @@ public class BuckshotGameSession {
 
             int seatIndex = getPlayerSeatIndex(i);
 
+            // Empty hands! Players do not hold shotgun or items directly.
             p.getInventory().clearContent();
-            p.getInventory().add(new ItemStack(ModItems.SHOTGUN.get()));
 
             List<ItemStack> seatItems = new ArrayList<>();
             int itemCount = Math.max(1, Math.min(4, itemsPerRound));
             for (int j = 0; j < itemCount; j++) {
                 ItemStack item = getRandomTacticalItem();
-                p.getInventory().add(item);
                 seatItems.add(item);
             }
 
@@ -203,6 +212,7 @@ public class BuckshotGameSession {
                 tableEntity.setSeatItems(seatIndex, seatItems);
             }
         }
+        syncTableToClients();
     }
 
     private ItemStack getRandomTacticalItem() {
@@ -271,9 +281,15 @@ public class BuckshotGameSession {
                     ModSounds.SHOTGUN_EMPTY.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
             BuckshotNetwork.sendToPlayer(new CameraEffectPacket(CameraEffectPacket.EffectType.SHOT_BLANK_SELF), shooter);
             broadcastMessage("§a" + shooter.getName().getString() + " §7shot themselves with a §9BLANK§7! §eEXTRA TURN!");
-            // Keeps turn!
-            syncAll();
         }
+
+        // Empty shooter's hand and place shotgun back onto cradle
+        shooter.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        if (serverLevel != null && tablePos != null &&
+                serverLevel.getBlockEntity(tablePos) instanceof RouletteTableBlockEntity te) {
+            te.setCenterShotgun(new ItemStack(ModItems.SHOTGUN.get()));
+        }
+        syncTableToClients();
 
         checkChamberEmptyOrAdvanceRound();
         syncAll();
@@ -281,7 +297,18 @@ public class BuckshotGameSession {
 
     public void shootTarget(ServerPlayer shooter, ServerPlayer target) {
         if (!isActive || chamber.isEmpty() || !isShooterTurn(shooter)) return;
-        if (target.equals(shooter) || !isAlive(target)) {
+
+        // In 2-player game, auto-target the other alive player if none specified
+        if (target == null || !isAlive(target)) {
+            for (ServerPlayer p : players) {
+                if (!p.equals(shooter) && isAlive(p)) {
+                    target = p;
+                    break;
+                }
+            }
+        }
+
+        if (target == null || target.equals(shooter) || !isAlive(target)) {
             shootSelf(shooter);
             return;
         }
@@ -315,10 +342,264 @@ public class BuckshotGameSession {
             broadcastMessage("§7*Click*... It was a §9BLANK§7 shot at " + target.getName().getString() + ".");
         }
 
+        shooter.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+        if (serverLevel != null && tablePos != null &&
+                serverLevel.getBlockEntity(tablePos) instanceof RouletteTableBlockEntity te) {
+            te.setCenterShotgun(new ItemStack(ModItems.SHOTGUN.get()));
+        }
+        syncTableToClients();
+
         if (isActive) passTurn();
 
         checkChamberEmptyOrAdvanceRound();
         syncAll();
+    }
+
+    public net.minecraft.world.InteractionResult handleTableClick(ServerPlayer player, net.minecraft.world.phys.BlockHitResult hit) {
+        if (!isActive || serverLevel == null || tablePos == null) return net.minecraft.world.InteractionResult.PASS;
+
+        RouletteTableBlockEntity te = null;
+        if (serverLevel.getBlockEntity(tablePos) instanceof RouletteTableBlockEntity tableEntity) {
+            te = tableEntity;
+        }
+        if (te == null) return net.minecraft.world.InteractionResult.PASS;
+
+        int playerIdx = players.indexOf(player);
+        if (playerIdx == -1) {
+            player.sendSystemMessage(Component.literal("§c[Table] You are not a registered player in this match."));
+            return net.minecraft.world.InteractionResult.SUCCESS;
+        }
+
+        // Click coordinates relative to table center
+        double hitX = hit.getLocation().x - (tablePos.getX() + 0.5);
+        double hitZ = hit.getLocation().z - (tablePos.getZ() + 0.5);
+
+        // 1. Center Shotgun Cradle (-0.85 to +0.85 X, -0.40 to +0.40 Z)
+        if (Math.abs(hitX) <= 0.85 && Math.abs(hitZ) <= 0.40) {
+            if (!isShooterTurn(player)) {
+                player.sendSystemMessage(Component.literal("§c[Table] It's not your turn! Wait for " + (getCurrentPlayer() != null ? getCurrentPlayer().getName().getString() : "opponent") + "."));
+                return net.minecraft.world.InteractionResult.SUCCESS;
+            }
+
+            // If player is already holding the shotgun, put it back onto the cradle
+            if (player.getMainHandItem().is(ModItems.SHOTGUN.get())) {
+                player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+                te.setCenterShotgun(new ItemStack(ModItems.SHOTGUN.get()));
+                player.sendSystemMessage(Component.literal("§7[Table] Shotgun placed back on the cradle."));
+                syncTableToClients();
+                return net.minecraft.world.InteractionResult.SUCCESS;
+            }
+
+            // Otherwise, pick up the shotgun from the cradle
+            if (!te.getCenterShotgun().isEmpty()) {
+                te.setCenterShotgun(ItemStack.EMPTY);
+                player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new ItemStack(ModItems.SHOTGUN.get()));
+                player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
+                        ModSounds.SHOTGUN_PUMP.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
+                player.sendSystemMessage(Component.literal("§e[Shotgun Taken] §aRight-Click an opponent to shoot! §eShift+Right-Click to shoot yourself!"));
+                syncTableToClients();
+                return net.minecraft.world.InteractionResult.SUCCESS;
+            } else {
+                player.sendSystemMessage(Component.literal("§c[Table] Shotgun is already in someone's hands!"));
+                return net.minecraft.world.InteractionResult.SUCCESS;
+            }
+        }
+
+        // 2. Player Seat Trays
+        int mySeatIndex = getPlayerSeatIndex(playerIdx);
+
+        int clickedSeat = -1;
+        double minSeatDist = Double.MAX_VALUE;
+        for (int s = 0; s < 10; s++) {
+            double sx = RouletteTableBlockEntity.SEAT_OFFSETS[s][0];
+            double sz = RouletteTableBlockEntity.SEAT_OFFSETS[s][1];
+            double d = Math.hypot(hitX - sx, hitZ - sz);
+            if (d < minSeatDist) {
+                minSeatDist = d;
+                clickedSeat = s;
+            }
+        }
+
+        if (clickedSeat != -1 && minSeatDist < 0.70) {
+            if (clickedSeat != mySeatIndex) {
+                player.sendSystemMessage(Component.literal("§c[Table] That is not your tray!"));
+                return net.minecraft.world.InteractionResult.SUCCESS;
+            }
+
+            if (!isShooterTurn(player)) {
+                player.sendSystemMessage(Component.literal("§c[Table] You can only use items during your turn!"));
+                return net.minecraft.world.InteractionResult.SUCCESS;
+            }
+
+            double sx = RouletteTableBlockEntity.SEAT_OFFSETS[clickedSeat][0];
+            double sz = RouletteTableBlockEntity.SEAT_OFFSETS[clickedSeat][1];
+            boolean isEastWest = (clickedSeat == 4 || clickedSeat == 9);
+
+            int clickedSlot = 0;
+            double minSlotDiff = Double.MAX_VALUE;
+            for (int slot = 0; slot < 4; slot++) {
+                double slotOffset = (slot - 1.5) * 0.18;
+                double diff = isEastWest ? Math.abs((hitZ - sz) - slotOffset) : Math.abs((hitX - sx) - slotOffset);
+                if (diff < minSlotDiff) {
+                    minSlotDiff = diff;
+                    clickedSlot = slot;
+                }
+            }
+
+            ItemStack itemToUse = te.getSeatItem(mySeatIndex, clickedSlot);
+            if (itemToUse.isEmpty()) {
+                for (int slot = 0; slot < 4; slot++) {
+                    ItemStack test = te.getSeatItem(mySeatIndex, slot);
+                    if (!test.isEmpty()) {
+                        itemToUse = test;
+                        clickedSlot = slot;
+                        break;
+                    }
+                }
+            }
+
+            if (itemToUse.isEmpty()) {
+                player.sendSystemMessage(Component.literal("§7[Table] Your tray is empty!"));
+                return net.minecraft.world.InteractionResult.SUCCESS;
+            }
+
+            executeItemFromTable(player, mySeatIndex, clickedSlot, itemToUse);
+            return net.minecraft.world.InteractionResult.SUCCESS;
+        }
+
+        return net.minecraft.world.InteractionResult.PASS;
+    }
+
+    private void executeItemFromTable(ServerPlayer player, int seatIndex, int slotIndex, ItemStack item) {
+        var itemType = item.getItem();
+        RouletteTableBlockEntity te = (RouletteTableBlockEntity) serverLevel.getBlockEntity(tablePos);
+        if (te == null) return;
+
+        if (itemType == ModItems.BEER.get()) {
+            if (chamber.isEmpty()) return;
+            boolean ejected = chamber.pollFirst();
+            te.removeSeatItem(seatIndex, slotIndex);
+            player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
+                    ModSounds.BEER_DRINK.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
+            player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
+                    ModSounds.SHOTGUN_PUMP.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
+            broadcastMessage("§6" + player.getName().getString() + " §7chugged a beer and ejected a " +
+                    (ejected ? "§cLIVE" : "§9BLANK") + " §7shell!");
+            if (chamber.isEmpty()) loadNewChamber();
+            syncAll();
+            syncTableToClients();
+        } else if (itemType == ModItems.CIGARETTE.get()) {
+            UUID pId = player.getUUID();
+            int max = playerMaxHp.getOrDefault(pId, 3);
+            int current = playerHp.getOrDefault(pId, 1);
+            if (current < max) {
+                playerHp.put(pId, current + 1);
+                broadcastMessage("§a" + player.getName().getString() + " §7smoked a cigarette (+1 Charge).");
+            } else {
+                broadcastMessage("§7" + player.getName().getString() + " §7smoked a cigarette (Already at max HP).");
+            }
+            te.removeSeatItem(seatIndex, slotIndex);
+            player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
+                    ModSounds.CIGARETTE_SMOKE.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
+            syncAll();
+            syncTableToClients();
+        } else if (itemType == ModItems.HANDSAW.get()) {
+            this.isSawedOff = true;
+            te.removeSeatItem(seatIndex, slotIndex);
+            player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
+                    ModSounds.HANDSAW_CUT.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
+            broadcastMessage("§c" + player.getName().getString() + " §7sawed off the shotgun barrel! (Next shot x2 DAMAGE)");
+            syncAll();
+            syncTableToClients();
+        } else if (itemType == ModItems.INVERTER.get()) {
+            if (chamber.isEmpty()) return;
+            boolean current = chamber.pollFirst();
+            chamber.addFirst(!current);
+            te.removeSeatItem(seatIndex, slotIndex);
+            broadcastMessage("§d" + player.getName().getString() + " §7flipped the polarity inverter! (Shell inverted)");
+            syncAll();
+            syncTableToClients();
+        } else if (itemType == ModItems.MAGNIFYING_GLASS.get()) {
+            Boolean current = peekCurrentShell(player);
+            if (current != null) {
+                player.sendSystemMessage(Component.literal("§e[Magnifying Glass] §7Current shell in chamber is: " +
+                        (current ? "§c§lLIVE 🔴" : "§9§lBLANK 🔵")));
+            }
+            te.removeSeatItem(seatIndex, slotIndex);
+            syncTableToClients();
+        } else if (itemType == ModItems.HANDCUFFS.get()) {
+            ServerPlayer target = getNextOpponent(player);
+            if (target != null) {
+                playerHandcuffed.put(target.getUUID(), true);
+                broadcastMessage("§e" + player.getName().getString() + " §7handcuffed §e" + target.getName().getString() + "§7! (Skips next turn)");
+            }
+            te.removeSeatItem(seatIndex, slotIndex);
+            syncAll();
+            syncTableToClients();
+        } else if (itemType == ModItems.BURNER_PHONE.get()) {
+            if (chamber.size() >= 2) {
+                int peekIdx = random.nextInt(chamber.size());
+                boolean shell = chamber.get(peekIdx);
+                player.sendSystemMessage(Component.literal("§b[Burner Phone] §7Shell #" + (peekIdx + 1) + " is " +
+                        (shell ? "§cLIVE 🔴" : "§9BLANK 🔵") + "§7."));
+            } else {
+                player.sendSystemMessage(Component.literal("§b[Burner Phone] §7*Static*... How unfortunate, no future shells."));
+            }
+            te.removeSeatItem(seatIndex, slotIndex);
+            syncTableToClients();
+        } else if (itemType == ModItems.EXPIRED_MEDICINE.get()) {
+            te.removeSeatItem(seatIndex, slotIndex);
+            UUID pId = player.getUUID();
+            if (random.nextBoolean()) {
+                int max = playerMaxHp.getOrDefault(pId, 3);
+                int current = playerHp.getOrDefault(pId, 1);
+                playerHp.put(pId, Math.min(max, current + 2));
+                broadcastMessage("§a" + player.getName().getString() + " §7took expired medicine and it WORKED! (+2 Charges)");
+            } else {
+                int current = playerHp.getOrDefault(pId, 1);
+                int updated = Math.max(0, current - 1);
+                playerHp.put(pId, updated);
+                broadcastMessage("§c" + player.getName().getString() + " §7took expired medicine and got POISONED! (-1 Charge)");
+                if (updated <= 0) eliminatePlayer(player);
+            }
+            syncAll();
+            syncTableToClients();
+        } else if (itemType == ModItems.ADRENALINE.get()) {
+            te.removeSeatItem(seatIndex, slotIndex);
+            stealOpponentItem(player, seatIndex, slotIndex);
+            syncTableToClients();
+        }
+    }
+
+    private ServerPlayer getNextOpponent(ServerPlayer current) {
+        int idx = players.indexOf(current);
+        if (idx == -1) return null;
+        for (int i = 1; i < players.size(); i++) {
+            ServerPlayer other = players.get((idx + i) % players.size());
+            if (isAlive(other)) return other;
+        }
+        return null;
+    }
+
+    private void stealOpponentItem(ServerPlayer player, int mySeat, int mySlot) {
+        RouletteTableBlockEntity te = (RouletteTableBlockEntity) serverLevel.getBlockEntity(tablePos);
+        if (te == null) return;
+        for (int i = 0; i < players.size(); i++) {
+            ServerPlayer opp = players.get(i);
+            if (!opp.equals(player) && isAlive(opp)) {
+                int oppSeat = getPlayerSeatIndex(i);
+                for (int slot = 0; slot < 4; slot++) {
+                    ItemStack st = te.getSeatItem(oppSeat, slot);
+                    if (!st.isEmpty()) {
+                        te.removeSeatItem(oppSeat, slot);
+                        te.getTrayItems().set(mySeat * 4 + mySlot, st.copy());
+                        broadcastMessage("§b" + player.getName().getString() + " §7stole " + st.getHoverName().getString() + " from §e" + opp.getName().getString() + "§7's tray!");
+                        return;
+                    }
+                }
+            }
+        }
+        player.sendSystemMessage(Component.literal("§7[Table] No opponent items available to steal."));
     }
 
     private void removeTableItem(ServerPlayer player, net.minecraft.world.item.Item item) {
