@@ -29,17 +29,17 @@ public class BuckshotGameSession {
         double cz = tablePos.getZ() + 0.5;
 
         return switch (seatIndex) {
-            case 0 -> new SeatLocation(cx - 1.625, cy, cz - 1.85, 0.0f, 15.0f);
-            case 1 -> new SeatLocation(cx - 0.5625, cy, cz - 1.85, 0.0f, 15.0f);
-            case 2 -> new SeatLocation(cx + 0.5625, cy, cz - 1.85, 0.0f, 15.0f);
-            case 3 -> new SeatLocation(cx + 1.625, cy, cz - 1.85, 0.0f, 15.0f);
-            case 4 -> new SeatLocation(cx + 2.75, cy, cz, 90.0f, 15.0f);
-            case 5 -> new SeatLocation(cx + 1.625, cy, cz + 1.85, 180.0f, 15.0f);
-            case 6 -> new SeatLocation(cx + 0.5625, cy, cz + 1.85, 180.0f, 15.0f);
-            case 7 -> new SeatLocation(cx - 0.5625, cy, cz + 1.85, 180.0f, 15.0f);
-            case 8 -> new SeatLocation(cx - 1.625, cy, cz + 1.85, 180.0f, 15.0f);
-            case 9 -> new SeatLocation(cx - 2.75, cy, cz, -90.0f, 15.0f);
-            default -> new SeatLocation(cx, cy, cz - 1.85, 0.0f, 15.0f);
+            case 0 -> new SeatLocation(cx - 2.36, cy, cz - 2.45, 0.0f, 15.0f);
+            case 1 -> new SeatLocation(cx - 0.82, cy, cz - 2.45, 0.0f, 15.0f);
+            case 2 -> new SeatLocation(cx + 0.82, cy, cz - 2.45, 0.0f, 15.0f);
+            case 3 -> new SeatLocation(cx + 2.36, cy, cz - 2.45, 0.0f, 15.0f);
+            case 4 -> new SeatLocation(cx + 4.05, cy, cz, 90.0f, 15.0f);
+            case 5 -> new SeatLocation(cx + 2.36, cy, cz + 2.45, 180.0f, 15.0f);
+            case 6 -> new SeatLocation(cx + 0.82, cy, cz + 2.45, 180.0f, 15.0f);
+            case 7 -> new SeatLocation(cx - 0.82, cy, cz + 2.45, 180.0f, 15.0f);
+            case 8 -> new SeatLocation(cx - 2.36, cy, cz + 2.45, 180.0f, 15.0f);
+            case 9 -> new SeatLocation(cx - 4.05, cy, cz, -90.0f, 15.0f);
+            default -> new SeatLocation(cx, cy, cz - 2.45, 0.0f, 15.0f);
         };
     }
 
@@ -77,6 +77,7 @@ public class BuckshotGameSession {
     private boolean isDealerTurn = false;
     private int dealerActionDelay = 0;
     private boolean dealerHandcuffed = false;
+    private com.buckshot.mod.entity.DealerEntity soloDealer = null;
 
     private final Random random = new Random();
 
@@ -146,6 +147,20 @@ public class BuckshotGameSession {
             p.setDeltaMovement(0, 0, 0);
             // No slowness effect! Player movement input is cancelled cleanly client-side.
         }
+        if (isSoloMode && serverLevel != null) {
+            SeatLocation dealerSeat = getSeatCoordinates(tablePos, 7);
+            if (soloDealer == null || !soloDealer.isAlive()) {
+                soloDealer = new com.buckshot.mod.entity.DealerEntity(com.buckshot.mod.registry.ModEntities.DEALER.get(), serverLevel);
+                soloDealer.moveTo(dealerSeat.x(), dealerSeat.y(), dealerSeat.z(), dealerSeat.yaw(), dealerSeat.pitch());
+                soloDealer.setYHeadRot(dealerSeat.yaw());
+                soloDealer.setYBodyRot(dealerSeat.yaw());
+                serverLevel.addFreshEntity(soloDealer);
+            } else {
+                soloDealer.moveTo(dealerSeat.x(), dealerSeat.y(), dealerSeat.z(), dealerSeat.yaw(), dealerSeat.pitch());
+                soloDealer.setYHeadRot(dealerSeat.yaw());
+                soloDealer.setYBodyRot(dealerSeat.yaw());
+            }
+        }
     }
 
     public void releasePlayer(ServerPlayer p) {
@@ -175,6 +190,10 @@ public class BuckshotGameSession {
 
     public void cleanup() {
         releaseAllPlayers();
+        if (soloDealer != null) {
+            soloDealer.discard();
+            soloDealer = null;
+        }
         if (serverLevel != null && tablePos != null &&
                 serverLevel.getBlockEntity(tablePos) instanceof RouletteTableBlockEntity te) {
             te.setCenterShotgun(ItemStack.EMPTY);
@@ -379,6 +398,9 @@ public class BuckshotGameSession {
             // Target is the Dealer
             if (isLive) {
                 dealerHp = Math.max(0, dealerHp - damage);
+                if (soloDealer != null && soloDealer.isAlive()) {
+                    soloDealer.hurt(serverLevel.damageSources().playerAttack(shooter), (float) damage);
+                }
                 shooter.level().playSound(null, shooter.getX(), shooter.getY(), shooter.getZ(),
                         ModSounds.SHOTGUN_FIRE.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
                 BuckshotNetwork.sendToPlayer(new CameraEffectPacket(CameraEffectPacket.EffectType.RECOIL), shooter);
@@ -392,6 +414,10 @@ public class BuckshotGameSession {
                 syncTableToClients();
 
                 if (dealerHp <= 0) {
+                    if (soloDealer != null) {
+                        soloDealer.discard();
+                        soloDealer = null;
+                    }
                     broadcastMessage("§a⚡ DEALER WAS DEFIBRILLATED! ⚡");
                     if (round < maxRounds) {
                         broadcastMessage("§6Advancing to Round " + (round + 1) + "...");
@@ -494,6 +520,10 @@ public class BuckshotGameSession {
         double hitX = hit.getLocation().x - (tablePos.getX() + 0.5);
         double hitZ = hit.getLocation().z - (tablePos.getZ() + 0.5);
 
+        // Convert world hit coordinates to model space by unscaling 1.45x
+        double localX = hitX / 1.45;
+        double localZ = hitZ / 1.45;
+
         // If player is already holding the shotgun:
         if (player.getMainHandItem().is(ModItems.SHOTGUN.get())) {
             if (!isShooterTurn(player)) {
@@ -502,7 +532,7 @@ public class BuckshotGameSession {
             }
 
             // Click cradle? Put back
-            if (Math.abs(hitX) <= 0.85 && Math.abs(hitZ) <= 0.40 && !player.isShiftKeyDown()) {
+            if (Math.abs(localX) <= 0.85 && Math.abs(localZ) <= 0.40 && !player.isShiftKeyDown()) {
                 player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, ItemStack.EMPTY);
                 te.setCenterShotgun(new ItemStack(ModItems.SHOTGUN.get()));
                 player.sendSystemMessage(Component.literal("§7[Table] Shotgun placed back on the cradle."));
@@ -522,7 +552,7 @@ public class BuckshotGameSession {
         }
 
         // 1. Center Shotgun Cradle (-0.85 to +0.85 X, -0.40 to +0.40 Z)
-        if (Math.abs(hitX) <= 0.85 && Math.abs(hitZ) <= 0.40) {
+        if (Math.abs(localX) <= 0.85 && Math.abs(localZ) <= 0.40) {
             if (!isShooterTurn(player)) {
                 String turnHolder = isSoloMode ? (isDealerTurn ? "Dealer" : player.getName().getString()) : (getCurrentPlayer() != null ? getCurrentPlayer().getName().getString() : "opponent");
                 player.sendSystemMessage(Component.literal("§c[Table] It's not your turn! Wait for " + turnHolder + "."));
@@ -552,7 +582,7 @@ public class BuckshotGameSession {
         for (int s = 0; s < 10; s++) {
             double sx = RouletteTableBlockEntity.SEAT_OFFSETS[s][0];
             double sz = RouletteTableBlockEntity.SEAT_OFFSETS[s][1];
-            double d = Math.hypot(hitX - sx, hitZ - sz);
+            double d = Math.hypot(localX - sx, localZ - sz);
             if (d < minSeatDist) {
                 minSeatDist = d;
                 clickedSeat = s;
@@ -577,8 +607,8 @@ public class BuckshotGameSession {
             int clickedSlot = 0;
             double minSlotDiff = Double.MAX_VALUE;
             for (int slot = 0; slot < 4; slot++) {
-                double slotOffset = (slot - 1.5) * 0.18;
-                double diff = isEastWest ? Math.abs((hitZ - sz) - slotOffset) : Math.abs((hitX - sx) - slotOffset);
+                double slotOffset = (slot - 1.5) * 0.22;
+                double diff = isEastWest ? Math.abs((localZ - sz) - slotOffset) : Math.abs((localX - sx) - slotOffset);
                 if (diff < minSlotDiff) {
                     minSlotDiff = diff;
                     clickedSlot = slot;
@@ -1008,11 +1038,17 @@ public class BuckshotGameSession {
 
         if (shootPlayer) {
             broadcastMessage("§4[Dealer] §7aims the shotgun at §e" + player.getName().getString() + "§7...");
+            if (soloDealer != null && soloDealer.isAlive()) {
+                soloDealer.triggerAnim("controller", "aim_player");
+            }
             if (isLive) {
                 int current = playerHp.getOrDefault(player.getUUID(), 1);
                 int updated = Math.max(0, current - damage);
                 playerHp.put(player.getUUID(), updated);
 
+                if (soloDealer != null && soloDealer.isAlive()) {
+                    soloDealer.triggerAnim("controller", "shoot");
+                }
                 serverLevel.playSound(null, player.getX(), player.getY(), player.getZ(),
                         ModSounds.SHOTGUN_FIRE.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
                 BuckshotNetwork.sendToPlayer(new CameraEffectPacket(CameraEffectPacket.EffectType.SHOT_LIVE_OPPONENT), player);
@@ -1040,8 +1076,15 @@ public class BuckshotGameSession {
         } else {
             // Dealer shoots itself!
             broadcastMessage("§4[Dealer] §7aims the shotgun at §4ITSELF§7...");
+            if (soloDealer != null && soloDealer.isAlive()) {
+                soloDealer.triggerAnim("controller", "aim_self");
+            }
             if (isLive) {
                 dealerHp = Math.max(0, dealerHp - damage);
+                if (soloDealer != null && soloDealer.isAlive()) {
+                    soloDealer.triggerAnim("controller", "shoot");
+                    soloDealer.hurt(serverLevel.damageSources().generic(), (float) damage);
+                }
                 serverLevel.playSound(null, tablePos.getX() + 0.5, tablePos.getY() + 0.9, tablePos.getZ() + 0.5,
                         ModSounds.SHOTGUN_FIRE.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
                 broadcastMessage("§c[Dealer] §4MISCALCULATED AND SHOT ITSELF WITH A LIVE SHELL! (-" + damage + " Charges, Dealer HP: " + dealerHp + "/" + dealerMaxHp + ")");
@@ -1050,6 +1093,10 @@ public class BuckshotGameSession {
                 syncTableToClients();
 
                 if (dealerHp <= 0) {
+                    if (soloDealer != null) {
+                        soloDealer.discard();
+                        soloDealer = null;
+                    }
                     broadcastMessage("§a⚡ DEALER WAS DEFIBRILLATED! ⚡");
                     if (round < maxRounds) {
                         broadcastMessage("§6Advancing to Round " + (round + 1) + "...");

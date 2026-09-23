@@ -242,6 +242,6 @@ public class RouletteTableBlockEntity extends BlockEntity implements GeoBlockEnt
 
     @Override
     public AABB getRenderBoundingBox() {
-        return new AABB(worldPosition).inflate(3.5, 2.0, 3.5);
+        return new AABB(worldPosition).inflate(5.0, 2.5, 5.0);
     }
 }

@@ -24,7 +24,7 @@ import org.jetbrains.annotations.Nullable;
 import java.util.*;
 
 public class RouletteTableBlock extends BaseEntityBlock {
-    protected static final VoxelShape SHAPE = box(-28.0D, 0.0D, -10.0D, 44.0D, 14.0D, 26.0D);
+    protected static final VoxelShape SHAPE = box(-44.0D, 0.0D, -18.0D, 60.0D, 16.0D, 34.0D);
 
     // Track players currently queued at the table (up to 10 players)
     private static final List<ServerPlayer> QUEUED_PLAYERS = new ArrayList<>();
