@@ -75,6 +75,26 @@ public class ShotgunItem extends Item implements GeoItem {
     }
 
     @Override
+    public net.minecraft.world.InteractionResult interactLivingEntity(ItemStack stack, Player player, net.minecraft.world.entity.LivingEntity entity, InteractionHand hand) {
+        if (entity instanceof Player targetPlayer) {
+            if (player.level().isClientSide) {
+                BuckshotNetwork.sendToServer(new ShootActionPacket(false, targetPlayer.getUUID()));
+                triggerAnim(player, GeoItem.getOrAssignId(stack, (net.minecraft.server.level.ServerLevel) null), "controller", "shoot");
+            }
+            player.getCooldowns().addCooldown(this, 25);
+            return net.minecraft.world.InteractionResult.sidedSuccess(player.level().isClientSide);
+        } else if (entity instanceof com.buckshot.mod.entity.DealerEntity) {
+            if (player.level().isClientSide) {
+                BuckshotNetwork.sendToServer(new ShootActionPacket(false, null));
+                triggerAnim(player, GeoItem.getOrAssignId(stack, (net.minecraft.server.level.ServerLevel) null), "controller", "shoot");
+            }
+            player.getCooldowns().addCooldown(this, 25);
+            return net.minecraft.world.InteractionResult.sidedSuccess(player.level().isClientSide);
+        }
+        return net.minecraft.world.InteractionResult.PASS;
+    }
+
+    @Override
     public void registerControllers(AnimatableManager.ControllerRegistrar controllers) {
         controllers.add(new AnimationController<>(this, "controller", 2, state -> {
             return state.setAndContinue(IDLE_ANIM);

@@ -68,6 +68,8 @@ public class ShootActionPacket {
                         }
                         if (target != null) {
                             session.shootTarget(player, target);
+                        } else if (session.isSoloMode()) {
+                            session.shootTarget(player, null);
                         } else {
                             session.shootSelf(player);
                         }

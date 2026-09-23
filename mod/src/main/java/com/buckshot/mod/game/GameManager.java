@@ -4,6 +4,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -39,6 +40,7 @@ public class GameManager {
     }
 
     public static BuckshotGameSession getSession(ServerPlayer player) {
+        if (player == null) return null;
         return SESSIONS_BY_PLAYER.get(player.getUUID());
     }
 
@@ -47,8 +49,43 @@ public class GameManager {
         if (session != null) {
             session.cleanup();
             for (ServerPlayer p : session.getPlayers()) {
-                SESSIONS_BY_PLAYER.remove(p.getUUID());
+                if (p != null) {
+                    SESSIONS_BY_PLAYER.remove(p.getUUID());
+                }
             }
         }
+    }
+
+    public static void removePlayer(ServerPlayer player) {
+        if (player == null) return;
+        SESSIONS_BY_PLAYER.remove(player.getUUID());
+    }
+
+    public static void handlePlayerDisconnect(ServerPlayer player) {
+        if (player == null) return;
+        BuckshotGameSession session = SESSIONS_BY_PLAYER.remove(player.getUUID());
+        if (session != null) {
+            session.handlePlayerDisconnect(player);
+            if (!session.isActive()) {
+                SESSIONS_BY_ID.remove(session.getSessionId());
+            }
+        }
+    }
+
+    public static void tickAll() {
+        for (BuckshotGameSession session : new ArrayList<>(SESSIONS_BY_ID.values())) {
+            session.tick();
+            if (!session.isActive()) {
+                endSession(session.getSessionId());
+            }
+        }
+    }
+
+    public static void clearAll() {
+        for (BuckshotGameSession session : new ArrayList<>(SESSIONS_BY_ID.values())) {
+            session.cleanup();
+        }
+        SESSIONS_BY_ID.clear();
+        SESSIONS_BY_PLAYER.clear();
     }
 }

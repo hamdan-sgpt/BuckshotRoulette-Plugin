@@ -26,6 +26,19 @@ public class CRTHudOverlay implements IGuiOverlay {
         active = a;
     }
 
+    public static void reset() {
+        active = false;
+        myHp = 3;
+        myMaxHp = 3;
+        liveShells = 0;
+        blankShells = 0;
+        isMyTurn = false;
+        isSawedOff = false;
+        round = 0;
+        currentTurnName = "";
+        alivePlayers = 0;
+    }
+
     public static void updateMultiplayerState(int hp, int maxHp, int live, int blank,
                                               boolean turn, boolean sawed, int r,
                                               String turnName, int aliveCount) {

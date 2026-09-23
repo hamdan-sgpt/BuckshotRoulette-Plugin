@@ -42,6 +42,13 @@ public class CinematicCameraController {
         }
     }
 
+    public static void reset() {
+        blackoutTimer = 0;
+        maxBlackout = 50;
+        shakeIntensity = 0.0f;
+        isGameOver = false;
+    }
+
     @SubscribeEvent
     public static void onClientTick(TickEvent.ClientTickEvent event) {
         if (event.phase != TickEvent.Phase.END) return;

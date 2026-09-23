@@ -54,7 +54,7 @@ public class KeyInputHandler {
             input.left = false;
             input.right = false;
             input.jumping = false;
-            input.shiftKeyDown = false;
+            // Note: Keep input.shiftKeyDown as-is so player can sneak/shift-click
         }
     }
 
@@ -64,5 +64,19 @@ public class KeyInputHandler {
             // Keep normal camera FOV - absolutely no zooming during the match
             event.setNewFovModifier(1.0F);
         }
+    }
+
+    @SubscribeEvent
+    public static void onClientLoggingOut(net.minecraftforge.client.event.ClientPlayerNetworkEvent.LoggingOut event) {
+        // Reset all match state when disconnecting/leaving world so player can move freely in next world
+        com.buckshot.mod.client.gui.CRTHudOverlay.reset();
+        com.buckshot.mod.client.camera.CinematicCameraController.reset();
+    }
+
+    @SubscribeEvent
+    public static void onClientLoggingIn(net.minecraftforge.client.event.ClientPlayerNetworkEvent.LoggingIn event) {
+        // Ensure state is clean upon connecting
+        com.buckshot.mod.client.gui.CRTHudOverlay.reset();
+        com.buckshot.mod.client.camera.CinematicCameraController.reset();
     }
 }

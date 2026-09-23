@@ -63,6 +63,9 @@ public class SyncGameSessionPacket {
             DistExecutor.unsafeRunWhenOn(Dist.CLIENT, () -> () -> {
                 CRTHudOverlay.updateMultiplayerState(myHp, myMaxHp, liveShells, blankShells,
                         isMyTurn, isSawedOff, round, currentTurnPlayerName, alivePlayerCount);
+                if (round <= 0 || alivePlayerCount <= 0 || myHp <= 0) {
+                    com.buckshot.mod.client.camera.CinematicCameraController.reset();
+                }
             });
         });
         return true;

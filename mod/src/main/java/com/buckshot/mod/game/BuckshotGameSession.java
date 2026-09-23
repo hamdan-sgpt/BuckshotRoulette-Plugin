@@ -70,6 +70,14 @@ public class BuckshotGameSession {
     private boolean isSawedOff = false;
     private boolean isActive = true;
 
+    // Solo mode support (Player vs Dealer)
+    private boolean isSoloMode = false;
+    private int dealerHp = 3;
+    private int dealerMaxHp = 3;
+    private boolean isDealerTurn = false;
+    private int dealerActionDelay = 0;
+    private boolean dealerHandcuffed = false;
+
     private final Random random = new Random();
 
     private final BlockPos tablePos;
@@ -93,12 +101,31 @@ public class BuckshotGameSession {
         this.maxRounds = Math.max(1, Math.min(5, maxRounds));
         this.allowSolo = allowSolo;
         this.players.addAll(initialPlayers);
+        this.isSoloMode = (this.players.size() == 1);
+        this.dealerHp = this.startingHp;
+        this.dealerMaxHp = this.startingHp;
         for (ServerPlayer p : this.players) {
             playerHp.put(p.getUUID(), this.startingHp);
             playerMaxHp.put(p.getUUID(), this.startingHp);
             playerHandcuffed.put(p.getUUID(), false);
         }
         startRound(1);
+    }
+
+    public void tick() {
+        if (!isActive) return;
+        if (isSoloMode && isDealerTurn) {
+            if (dealerActionDelay > 0) {
+                dealerActionDelay--;
+                if (dealerActionDelay == 0) {
+                    executeDealerTurn();
+                }
+            }
+        }
+    }
+
+    public net.minecraft.server.level.ServerLevel getServerLevel() {
+        return serverLevel;
     }
 
     private final Map<UUID, SeatLocation> playerSeatLocations = new HashMap<>();
@@ -158,7 +185,19 @@ public class BuckshotGameSession {
         }
         for (ServerPlayer p : players) {
             if (p != null) {
-                p.getInventory().clearContent();
+                if (p.getMainHandItem().is(ModItems.SHOTGUN.get())) {
+                    p.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+                }
+                for (int slot = 0; slot < p.getInventory().getContainerSize(); slot++) {
+                    ItemStack item = p.getInventory().getItem(slot);
+                    if (!item.isEmpty() && (item.is(ModItems.SHOTGUN.get()) || item.is(ModItems.BEER.get()) ||
+                            item.is(ModItems.CIGARETTE.get()) || item.is(ModItems.HANDSAW.get()) ||
+                            item.is(ModItems.HANDCUFFS.get()) || item.is(ModItems.MAGNIFYING_GLASS.get()) ||
+                            item.is(ModItems.INVERTER.get()) || item.is(ModItems.BURNER_PHONE.get()) ||
+                            item.is(ModItems.ADRENALINE.get()) || item.is(ModItems.EXPIRED_MEDICINE.get()))) {
+                        p.getInventory().setItem(slot, ItemStack.EMPTY);
+                    }
+                }
                 BuckshotNetwork.sendToPlayer(new SyncGameSessionPacket(
                         0, 3, 0, 0, false, false, 0, "Match Ended", 0
                 ), p);
@@ -176,10 +215,23 @@ public class BuckshotGameSession {
             playerHandcuffed.put(p.getUUID(), false);
         }
 
+        if (isSoloMode) {
+            this.dealerHp = maxHp;
+            this.dealerMaxHp = maxHp;
+            this.isDealerTurn = false;
+            this.dealerActionDelay = 0;
+            this.dealerHandcuffed = false;
+        }
+
         teleportPlayersToSeats();
         distributeItems();
         loadNewChamber();
-        broadcastMessage("§e[Round " + round + "/" + maxRounds + "] §fAll players start with §b" + maxHp + " Defibrillator Charges§f!");
+        if (isSoloMode) {
+            broadcastMessage("§e[Round " + round + "/" + maxRounds + "] §fPlayer vs §4DEALER§f! Both start with §b" + maxHp + " Charges§f!");
+        } else {
+            broadcastMessage("§e[Round " + round + "/" + maxRounds + "] §fAll players start with §b" + maxHp + " Defibrillator Charges§f!");
+        }
+        currentTurnIndex = 0;
         syncAll();
         syncTableToClients();
     }
@@ -212,6 +264,16 @@ public class BuckshotGameSession {
                 tableEntity.setSeatItems(seatIndex, seatItems);
             }
         }
+
+        if (isSoloMode && tableEntity != null) {
+            List<ItemStack> dealerItems = new ArrayList<>();
+            int itemCount = Math.max(1, Math.min(4, itemsPerRound));
+            for (int j = 0; j < itemCount; j++) {
+                dealerItems.add(getRandomTacticalItem());
+            }
+            tableEntity.setSeatItems(7, dealerItems); // Seat 7 is Dealer
+        }
+
         syncTableToClients();
     }
 
@@ -257,8 +319,6 @@ public class BuckshotGameSession {
 
         boolean isLive = chamber.pollFirst();
         int damage = isSawedOff ? 2 : 1;
-        isSawedOff = false;
-
         UUID sId = shooter.getUUID();
 
         if (isLive) {
@@ -274,6 +334,19 @@ public class BuckshotGameSession {
 
             if (updated <= 0) {
                 eliminatePlayer(shooter);
+                if (isSoloMode) {
+                    broadcastMessage("§4☠ FLATLINE! §cYou were defeated by the Dealer!");
+                    shooter.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+                    if (serverLevel != null && tablePos != null &&
+                            serverLevel.getBlockEntity(tablePos) instanceof RouletteTableBlockEntity te) {
+                        te.setCenterShotgun(new ItemStack(ModItems.SHOTGUN.get()));
+                    }
+                    syncTableToClients();
+                    isActive = false;
+                    cleanup();
+                    GameManager.endSession(sessionId);
+                    return;
+                }
             }
             if (isActive) passTurn();
         } else {
@@ -298,7 +371,60 @@ public class BuckshotGameSession {
     public void shootTarget(ServerPlayer shooter, ServerPlayer target) {
         if (!isActive || chamber.isEmpty() || !isShooterTurn(shooter)) return;
 
-        // In 2-player game, auto-target the other alive player if none specified
+        boolean isLive = chamber.pollFirst();
+        int damage = isSawedOff ? 2 : 1;
+        isSawedOff = false;
+
+        if (isSoloMode) {
+            // Target is the Dealer
+            if (isLive) {
+                dealerHp = Math.max(0, dealerHp - damage);
+                shooter.level().playSound(null, shooter.getX(), shooter.getY(), shooter.getZ(),
+                        ModSounds.SHOTGUN_FIRE.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
+                BuckshotNetwork.sendToPlayer(new CameraEffectPacket(CameraEffectPacket.EffectType.RECOIL), shooter);
+                broadcastMessage("§c" + shooter.getName().getString() + " §7shot the §4DEALER §7with a §cLIVE SHELL§7! (-" + damage + " Charges, Dealer HP: " + dealerHp + "/" + dealerMaxHp + ")");
+
+                shooter.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+                if (serverLevel != null && tablePos != null &&
+                        serverLevel.getBlockEntity(tablePos) instanceof RouletteTableBlockEntity te) {
+                    te.setCenterShotgun(new ItemStack(ModItems.SHOTGUN.get()));
+                }
+                syncTableToClients();
+
+                if (dealerHp <= 0) {
+                    broadcastMessage("§a⚡ DEALER WAS DEFIBRILLATED! ⚡");
+                    if (round < maxRounds) {
+                        broadcastMessage("§6Advancing to Round " + (round + 1) + "...");
+                        startRound(round + 1);
+                        return;
+                    } else {
+                        broadcastMessage("§6★ ★ ★ VICTORY! §e" + shooter.getName().getString() + " §6DEFEATED THE DEALER IN ALL " + maxRounds + " ROUNDS! ★ ★ ★");
+                        isActive = false;
+                        cleanup();
+                        GameManager.endSession(sessionId);
+                        return;
+                    }
+                }
+            } else {
+                shooter.level().playSound(null, shooter.getX(), shooter.getY(), shooter.getZ(),
+                        ModSounds.SHOTGUN_EMPTY.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
+                broadcastMessage("§7*Click*... It was a §9BLANK§7 shot at the Dealer.");
+
+                shooter.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, ItemStack.EMPTY);
+                if (serverLevel != null && tablePos != null &&
+                        serverLevel.getBlockEntity(tablePos) instanceof RouletteTableBlockEntity te) {
+                    te.setCenterShotgun(new ItemStack(ModItems.SHOTGUN.get()));
+                }
+                syncTableToClients();
+            }
+
+            passTurn();
+            checkChamberEmptyOrAdvanceRound();
+            syncAll();
+            return;
+        }
+
+        // Multiplayer mode:
         if (target == null || !isAlive(target)) {
             for (ServerPlayer p : players) {
                 if (!p.equals(shooter) && isAlive(p)) {
@@ -313,12 +439,7 @@ public class BuckshotGameSession {
             return;
         }
 
-        boolean isLive = chamber.pollFirst();
-        int damage = isSawedOff ? 2 : 1;
-        isSawedOff = false;
-
         UUID tId = target.getUUID();
-
         if (isLive) {
             int current = playerHp.getOrDefault(tId, 1);
             int updated = Math.max(0, current - damage);
@@ -350,7 +471,6 @@ public class BuckshotGameSession {
         syncTableToClients();
 
         if (isActive) passTurn();
-
         checkChamberEmptyOrAdvanceRound();
         syncAll();
     }
@@ -374,15 +494,15 @@ public class BuckshotGameSession {
         double hitX = hit.getLocation().x - (tablePos.getX() + 0.5);
         double hitZ = hit.getLocation().z - (tablePos.getZ() + 0.5);
 
-        // 1. Center Shotgun Cradle (-0.85 to +0.85 X, -0.40 to +0.40 Z)
-        if (Math.abs(hitX) <= 0.85 && Math.abs(hitZ) <= 0.40) {
+        // If player is already holding the shotgun:
+        if (player.getMainHandItem().is(ModItems.SHOTGUN.get())) {
             if (!isShooterTurn(player)) {
-                player.sendSystemMessage(Component.literal("§c[Table] It's not your turn! Wait for " + (getCurrentPlayer() != null ? getCurrentPlayer().getName().getString() : "opponent") + "."));
+                player.sendSystemMessage(Component.literal("§c[Table] It's not your turn!"));
                 return net.minecraft.world.InteractionResult.SUCCESS;
             }
 
-            // If player is already holding the shotgun, put it back onto the cradle
-            if (player.getMainHandItem().is(ModItems.SHOTGUN.get())) {
+            // Click cradle? Put back
+            if (Math.abs(hitX) <= 0.85 && Math.abs(hitZ) <= 0.40 && !player.isShiftKeyDown()) {
                 player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, ItemStack.EMPTY);
                 te.setCenterShotgun(new ItemStack(ModItems.SHOTGUN.get()));
                 player.sendSystemMessage(Component.literal("§7[Table] Shotgun placed back on the cradle."));
@@ -390,13 +510,32 @@ public class BuckshotGameSession {
                 return net.minecraft.world.InteractionResult.SUCCESS;
             }
 
-            // Otherwise, pick up the shotgun from the cradle
+            // Shift+Click table: shoot self!
+            if (player.isShiftKeyDown()) {
+                shootSelf(player);
+                return net.minecraft.world.InteractionResult.SUCCESS;
+            }
+
+            // Click table forward: shoot target / dealer!
+            shootTarget(player, null);
+            return net.minecraft.world.InteractionResult.SUCCESS;
+        }
+
+        // 1. Center Shotgun Cradle (-0.85 to +0.85 X, -0.40 to +0.40 Z)
+        if (Math.abs(hitX) <= 0.85 && Math.abs(hitZ) <= 0.40) {
+            if (!isShooterTurn(player)) {
+                String turnHolder = isSoloMode ? (isDealerTurn ? "Dealer" : player.getName().getString()) : (getCurrentPlayer() != null ? getCurrentPlayer().getName().getString() : "opponent");
+                player.sendSystemMessage(Component.literal("§c[Table] It's not your turn! Wait for " + turnHolder + "."));
+                return net.minecraft.world.InteractionResult.SUCCESS;
+            }
+
+            // Pick up the shotgun from the cradle
             if (!te.getCenterShotgun().isEmpty()) {
                 te.setCenterShotgun(ItemStack.EMPTY);
                 player.setItemInHand(net.minecraft.world.InteractionHand.MAIN_HAND, new ItemStack(ModItems.SHOTGUN.get()));
                 player.level().playSound(null, player.getX(), player.getY(), player.getZ(),
                         ModSounds.SHOTGUN_PUMP.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
-                player.sendSystemMessage(Component.literal("§e[Shotgun Taken] §aRight-Click an opponent to shoot! §eShift+Right-Click to shoot yourself!"));
+                player.sendSystemMessage(Component.literal("§e[Shotgun Taken] §aClick the table or opponent to shoot! §eShift+Click to shoot yourself!"));
                 syncTableToClients();
                 return net.minecraft.world.InteractionResult.SUCCESS;
             } else {
@@ -528,10 +667,15 @@ public class BuckshotGameSession {
             te.removeSeatItem(seatIndex, slotIndex);
             syncTableToClients();
         } else if (itemType == ModItems.HANDCUFFS.get()) {
-            ServerPlayer target = getNextOpponent(player);
-            if (target != null) {
-                playerHandcuffed.put(target.getUUID(), true);
-                broadcastMessage("§e" + player.getName().getString() + " §7handcuffed §e" + target.getName().getString() + "§7! (Skips next turn)");
+            if (isSoloMode) {
+                dealerHandcuffed = true;
+                broadcastMessage("§e" + player.getName().getString() + " §7handcuffed §4Dealer§7! (Dealer skips next turn)");
+            } else {
+                ServerPlayer target = getNextOpponent(player);
+                if (target != null) {
+                    playerHandcuffed.put(target.getUUID(), true);
+                    broadcastMessage("§e" + player.getName().getString() + " §7handcuffed §e" + target.getName().getString() + "§7! (Skips next turn)");
+                }
             }
             te.removeSeatItem(seatIndex, slotIndex);
             syncAll();
@@ -584,6 +728,19 @@ public class BuckshotGameSession {
     private void stealOpponentItem(ServerPlayer player, int mySeat, int mySlot) {
         RouletteTableBlockEntity te = (RouletteTableBlockEntity) serverLevel.getBlockEntity(tablePos);
         if (te == null) return;
+        if (isSoloMode) {
+            for (int slot = 0; slot < 4; slot++) {
+                ItemStack st = te.getSeatItem(7, slot);
+                if (!st.isEmpty()) {
+                    te.removeSeatItem(7, slot);
+                    te.getTrayItems().set(mySeat * 4 + mySlot, st.copy());
+                    broadcastMessage("§b" + player.getName().getString() + " §7used Adrenaline and stole " + st.getHoverName().getString() + " from §4Dealer§7's tray!");
+                    return;
+                }
+            }
+            player.sendSystemMessage(Component.literal("§7[Table] Dealer has no items available to steal."));
+            return;
+        }
         for (int i = 0; i < players.size(); i++) {
             ServerPlayer opp = players.get(i);
             if (!opp.equals(player) && isAlive(opp)) {
@@ -681,24 +838,73 @@ public class BuckshotGameSession {
     }
 
     private void checkChamberEmptyOrAdvanceRound() {
-        if (chamber.isEmpty() && isActive) {
-            if (round < maxRounds) {
-                broadcastMessage("§6[Table] Chamber empty! Advancing to next round...");
-                startRound(round + 1);
-            } else {
-                if (players.size() == 1) {
-                    broadcastMessage("§6★ ★ ★ SOLO PRACTICE COMPLETE! §e" + players.get(0).getName().getString() + " §6SURVIVED ALL " + maxRounds + " ROUNDS! ★ ★ ★");
-                    isActive = false;
-                    cleanup();
-                    GameManager.endSession(sessionId);
-                } else {
-                    loadNewChamber();
+        if (!isActive) return;
+
+        if (chamber.isEmpty()) {
+            broadcastMessage("§e[Dealer Table] Chamber empty! Reloading fresh shells into the shotgun...");
+            loadNewChamber();
+
+            // Dispense extra tactical items to any player trays that have space
+            if (serverLevel != null && tablePos != null &&
+                    serverLevel.getBlockEntity(tablePos) instanceof RouletteTableBlockEntity te) {
+                te.triggerDispenseAnimation();
+                for (int i = 0; i < players.size(); i++) {
+                    ServerPlayer p = players.get(i);
+                    if (!isAlive(p)) continue;
+                    int seat = getPlayerSeatIndex(i);
+                    for (int slot = 0; slot < 4; slot++) {
+                        if (te.getSeatItem(seat, slot).isEmpty()) {
+                            te.getTrayItems().set(seat * 4 + slot, getRandomTacticalItem());
+                            break;
+                        }
+                    }
+                }
+                if (isSoloMode) {
+                    for (int slot = 0; slot < 4; slot++) {
+                        if (te.getSeatItem(7, slot).isEmpty()) {
+                            te.getTrayItems().set(7 * 4 + slot, getRandomTacticalItem());
+                            break;
+                        }
+                    }
                 }
             }
+            syncAll();
+            syncTableToClients();
         }
     }
 
     public void passTurn() {
+        if (!isActive) return;
+
+        if (isSoloMode) {
+            if (isDealerTurn) {
+                ServerPlayer player = players.get(0);
+                if (playerHandcuffed.getOrDefault(player.getUUID(), false)) {
+                    playerHandcuffed.put(player.getUUID(), false);
+                    broadcastMessage("§e" + player.getName().getString() + " is handcuffed! Skipping turn...");
+                    isDealerTurn = true;
+                    dealerActionDelay = 35;
+                    broadcastMessage("§4►► Dealer takes another turn! ◄◄");
+                    syncAll();
+                    return;
+                }
+                isDealerTurn = false;
+                broadcastMessage("§a►► It is now §e" + player.getName().getString() + "'s §aturn! ◄◄");
+            } else {
+                if (dealerHandcuffed) {
+                    dealerHandcuffed = false;
+                    broadcastMessage("§eDealer is handcuffed! Dealer's turn is skipped!");
+                    syncAll();
+                    return;
+                }
+                isDealerTurn = true;
+                dealerActionDelay = 35; // 1.75s pause
+                broadcastMessage("§4►► It is now the §cDEALER's §4turn! ◄◄");
+            }
+            syncAll();
+            return;
+        }
+
         List<ServerPlayer> alive = getAlivePlayers();
         if (alive.isEmpty()) {
             checkVictory();
@@ -730,6 +936,192 @@ public class BuckshotGameSession {
         syncAll();
     }
 
+    private void executeDealerTurn() {
+        if (!isActive || !isSoloMode || !isDealerTurn || chamber.isEmpty() || players.isEmpty()) return;
+
+        ServerPlayer player = players.get(0);
+        RouletteTableBlockEntity te = null;
+        if (serverLevel != null && tablePos != null &&
+                serverLevel.getBlockEntity(tablePos) instanceof RouletteTableBlockEntity tableEntity) {
+            te = tableEntity;
+        }
+        if (te == null) return;
+
+        // Count shells initially
+        int liveCount = (int) chamber.stream().filter(b -> b).count();
+        int blankCount = chamber.size() - liveCount;
+
+        // Dealer uses tactical items if helpful:
+        for (int slot = 0; slot < 4; slot++) {
+            ItemStack item = te.getSeatItem(7, slot);
+            if (item.isEmpty()) continue;
+            var itemType = item.getItem();
+
+            if (itemType == ModItems.CIGARETTE.get() && dealerHp < dealerMaxHp) {
+                dealerHp = Math.min(dealerMaxHp, dealerHp + 1);
+                te.removeSeatItem(7, slot);
+                broadcastMessage("§4[Dealer] §7smoked a cigarette (+1 Charge, Dealer HP: " + dealerHp + "/" + dealerMaxHp + ").");
+                serverLevel.playSound(null, tablePos.getX() + 0.5, tablePos.getY() + 0.9, tablePos.getZ() + 0.5,
+                        ModSounds.CIGARETTE_SMOKE.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
+            } else if (itemType == ModItems.HANDSAW.get() && !isSawedOff && (liveCount > blankCount)) {
+                isSawedOff = true;
+                te.removeSeatItem(7, slot);
+                broadcastMessage("§4[Dealer] §7sawed off the shotgun barrel! (x2 DAMAGE)");
+                serverLevel.playSound(null, tablePos.getX() + 0.5, tablePos.getY() + 0.9, tablePos.getZ() + 0.5,
+                        ModSounds.HANDSAW_CUT.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
+            } else if (itemType == ModItems.HANDCUFFS.get() && !playerHandcuffed.getOrDefault(player.getUUID(), false)) {
+                playerHandcuffed.put(player.getUUID(), true);
+                te.removeSeatItem(7, slot);
+                broadcastMessage("§4[Dealer] §7handcuffed §e" + player.getName().getString() + "§7! (Player skips next turn)");
+            } else if (itemType == ModItems.BEER.get() && blankCount > liveCount && !chamber.isEmpty()) {
+                boolean ejected = chamber.pollFirst();
+                te.removeSeatItem(7, slot);
+                broadcastMessage("§4[Dealer] §7chugged a beer and racked a " + (ejected ? "§cLIVE" : "§9BLANK") + " §7shell!");
+                serverLevel.playSound(null, tablePos.getX() + 0.5, tablePos.getY() + 0.9, tablePos.getZ() + 0.5,
+                        ModSounds.BEER_DRINK.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
+                serverLevel.playSound(null, tablePos.getX() + 0.5, tablePos.getY() + 0.9, tablePos.getZ() + 0.5,
+                        ModSounds.SHOTGUN_PUMP.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
+                if (chamber.isEmpty()) {
+                    loadNewChamber();
+                    break;
+                }
+                liveCount = (int) chamber.stream().filter(b -> b).count();
+                blankCount = chamber.size() - liveCount;
+            }
+        }
+        syncTableToClients();
+
+        // 1. Dealer picks up the shotgun from cradle
+        te.setCenterShotgun(ItemStack.EMPTY);
+        syncTableToClients();
+        serverLevel.playSound(null, tablePos.getX() + 0.5, tablePos.getY() + 0.9, tablePos.getZ() + 0.5,
+                ModSounds.SHOTGUN_PUMP.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
+
+        // 2. Count shells to decide target
+        liveCount = (int) chamber.stream().filter(b -> b).count();
+        blankCount = chamber.size() - liveCount;
+        boolean shootPlayer = (liveCount > blankCount) || (liveCount == blankCount && random.nextBoolean());
+
+        boolean isLive = chamber.pollFirst();
+        int damage = isSawedOff ? 2 : 1;
+        isSawedOff = false;
+
+        if (shootPlayer) {
+            broadcastMessage("§4[Dealer] §7aims the shotgun at §e" + player.getName().getString() + "§7...");
+            if (isLive) {
+                int current = playerHp.getOrDefault(player.getUUID(), 1);
+                int updated = Math.max(0, current - damage);
+                playerHp.put(player.getUUID(), updated);
+
+                serverLevel.playSound(null, player.getX(), player.getY(), player.getZ(),
+                        ModSounds.SHOTGUN_FIRE.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
+                BuckshotNetwork.sendToPlayer(new CameraEffectPacket(CameraEffectPacket.EffectType.SHOT_LIVE_OPPONENT), player);
+                broadcastMessage("§c[Dealer] §4SHOT §e" + player.getName().getString() + " §4WITH A LIVE SHELL! (-" + damage + " Charges, HP: " + updated + "/" + playerMaxHp.getOrDefault(player.getUUID(), 3) + ")");
+
+                if (updated <= 0) {
+                    broadcastMessage("§4☠ FLATLINE! §cYou were defeated by the Dealer!");
+                    te.setCenterShotgun(new ItemStack(ModItems.SHOTGUN.get()));
+                    syncTableToClients();
+                    cleanup();
+                    GameManager.endSession(sessionId);
+                    return;
+                }
+            } else {
+                serverLevel.playSound(null, tablePos.getX() + 0.5, tablePos.getY() + 0.9, tablePos.getZ() + 0.5,
+                        ModSounds.SHOTGUN_EMPTY.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
+                broadcastMessage("§7*Click*... Dealer shot a §9BLANK§7 at " + player.getName().getString() + ".");
+            }
+
+            // Dealer's turn ends, return shotgun to cradle and pass back to player
+            te.setCenterShotgun(new ItemStack(ModItems.SHOTGUN.get()));
+            syncTableToClients();
+            isDealerTurn = false;
+            broadcastMessage("§a►► It is now §e" + player.getName().getString() + "'s §aturn! ◄◄");
+        } else {
+            // Dealer shoots itself!
+            broadcastMessage("§4[Dealer] §7aims the shotgun at §4ITSELF§7...");
+            if (isLive) {
+                dealerHp = Math.max(0, dealerHp - damage);
+                serverLevel.playSound(null, tablePos.getX() + 0.5, tablePos.getY() + 0.9, tablePos.getZ() + 0.5,
+                        ModSounds.SHOTGUN_FIRE.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
+                broadcastMessage("§c[Dealer] §4MISCALCULATED AND SHOT ITSELF WITH A LIVE SHELL! (-" + damage + " Charges, Dealer HP: " + dealerHp + "/" + dealerMaxHp + ")");
+
+                te.setCenterShotgun(new ItemStack(ModItems.SHOTGUN.get()));
+                syncTableToClients();
+
+                if (dealerHp <= 0) {
+                    broadcastMessage("§a⚡ DEALER WAS DEFIBRILLATED! ⚡");
+                    if (round < maxRounds) {
+                        broadcastMessage("§6Advancing to Round " + (round + 1) + "...");
+                        startRound(round + 1);
+                        return;
+                    } else {
+                        broadcastMessage("§6★ ★ ★ VICTORY! §e" + player.getName().getString() + " §6DEFEATED THE DEALER IN ALL " + maxRounds + " ROUNDS! ★ ★ ★");
+                        isActive = false;
+                        cleanup();
+                        GameManager.endSession(sessionId);
+                        return;
+                    }
+                }
+
+                // Turn passes to player
+                isDealerTurn = false;
+                broadcastMessage("§a►► It is now §e" + player.getName().getString() + "'s §aturn! ◄◄");
+            } else {
+                serverLevel.playSound(null, tablePos.getX() + 0.5, tablePos.getY() + 0.9, tablePos.getZ() + 0.5,
+                        ModSounds.SHOTGUN_EMPTY.get(), SoundSource.PLAYERS, 1.0f, 1.0f);
+                broadcastMessage("§a*Click*... Dealer shot itself with a §9BLANK§a! §eEXTRA TURN FOR DEALER!");
+                te.setCenterShotgun(new ItemStack(ModItems.SHOTGUN.get()));
+                syncTableToClients();
+                dealerActionDelay = 30; // Dealer acts again after 1.5s
+                checkChamberEmptyOrAdvanceRound();
+                syncAll();
+                return;
+            }
+        }
+
+        checkChamberEmptyOrAdvanceRound();
+        syncAll();
+    }
+
+    public void handlePlayerDisconnect(ServerPlayer disconnected) {
+        releasePlayer(disconnected);
+        playerHp.put(disconnected.getUUID(), 0);
+
+        if (serverLevel != null && tablePos != null &&
+                serverLevel.getBlockEntity(tablePos) instanceof RouletteTableBlockEntity te) {
+            if (disconnected.getMainHandItem().is(ModItems.SHOTGUN.get())) {
+                te.setCenterShotgun(new ItemStack(ModItems.SHOTGUN.get()));
+                syncTableToClients();
+            }
+        }
+
+        broadcastMessage("§e" + disconnected.getName().getString() + " disconnected from the match.");
+
+        if (isSoloMode) {
+            isActive = false;
+            cleanup();
+            return;
+        }
+
+        List<ServerPlayer> alive = getAlivePlayers();
+        if (alive.isEmpty()) {
+            isActive = false;
+            cleanup();
+        } else if (alive.size() == 1) {
+            ServerPlayer winner = alive.get(0);
+            broadcastMessage("§6★ ★ ★ VICTORY! §e" + winner.getName().getString() + " §6SURVIVED BUCKSHOT ROULETTE! ★ ★ ★");
+            isActive = false;
+            cleanup();
+        } else {
+            ServerPlayer curr = getCurrentPlayer();
+            if (curr != null && curr.equals(disconnected)) {
+                passTurn();
+            }
+            syncAll();
+        }
+    }
+
     private void eliminatePlayer(ServerPlayer player) {
         releasePlayer(player);
         BuckshotNetwork.sendToPlayer(new CameraEffectPacket(CameraEffectPacket.EffectType.GAME_OVER), player);
@@ -756,6 +1148,22 @@ public class BuckshotGameSession {
     public void syncAll() {
         int liveCount = (int) chamber.stream().filter(b -> b).count();
         int blankCount = chamber.size() - liveCount;
+
+        if (isSoloMode) {
+            if (players.isEmpty()) return;
+            ServerPlayer p = players.get(0);
+            int hp = playerHp.getOrDefault(p.getUUID(), 0);
+            int maxHp = playerMaxHp.getOrDefault(p.getUUID(), 3);
+            boolean isMyTurn = !isDealerTurn;
+            String currentTurnName = isDealerTurn ? "DEALER" : p.getName().getString();
+
+            BuckshotNetwork.sendToPlayer(new SyncGameSessionPacket(
+                    hp, maxHp, liveCount, blankCount,
+                    isMyTurn, isSawedOff, round, currentTurnName, 2
+            ), p);
+            return;
+        }
+
         ServerPlayer currentP = getCurrentPlayer();
         String currentTurnName = currentP != null ? currentP.getName().getString() : "Unknown";
 
@@ -787,6 +1195,10 @@ public class BuckshotGameSession {
     }
 
     public boolean isShooterTurn(ServerPlayer shooter) {
+        if (!isActive || shooter == null) return false;
+        if (isSoloMode) {
+            return !isDealerTurn && !players.isEmpty() && players.get(0).equals(shooter);
+        }
         ServerPlayer current = getCurrentPlayer();
         return current != null && current.getUUID().equals(shooter.getUUID());
     }
@@ -816,5 +1228,6 @@ public class BuckshotGameSession {
     public List<ServerPlayer> getPlayers() { return players; }
     public LinkedList<Boolean> getChamber() { return chamber; }
     public boolean isActive() { return isActive; }
+    public boolean isSoloMode() { return isSoloMode; }
     public UUID getSessionId() { return sessionId; }
 }
